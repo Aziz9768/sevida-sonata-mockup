@@ -12,12 +12,14 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Button } from "sevida-ui";
 import { members } from "../data";
 import { roles, useRole } from "../roles";
+import { useVersion } from "../version";
 import { useAudit, useWho } from "../auditLog";
 import { useExpireSession } from "../session";
 
 /** Demo only: one small button in the header. It opens a short list of roles; the whole app changes (menus, member lists, member sections). */
 export function RolePicker() {
   const { role, setRole, visible } = useRole();
+  const versionId = useVersion().version.id;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { logSignIn } = useAudit();
   const who = useWho();
@@ -47,7 +49,7 @@ export function RolePicker() {
         onClose={() => setAnchor(null)}
         slotProps={{ paper: { sx: { minWidth: 280 } } }}
       >
-        {roles.map((r) => (
+        {roles.filter((r) => !r.fromVersion || versionId >= r.fromVersion).map((r) => (
           <MenuItem
             key={r.id}
             selected={r.id === role.id}

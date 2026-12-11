@@ -108,6 +108,7 @@ export {
 export type {
   ExportSheet,
   ExportFormat,
+  ExportChoice,
 } from "./components/DataTable/exportFile";
 export type {
   DataTableProps,

@@ -7,6 +7,11 @@ export interface SavedViewsOption {
   key: string;
   /** Where views are kept. Default: this browser. */
   store?: SavedViewsStore;
+  /**
+   * Stricter rules (Madigan POC, Saved Views story): saving a view does NOT make it the default (pick that in Manage Views),
+   * two views cannot share a name, deleting asks first, and Save Current View is off until something changed.
+   */
+  ticketMode?: boolean;
 }
 
 /** The list of views, which one is on, and which one opens by default, with the actions to change them. */
@@ -16,6 +21,7 @@ export function useSavedViews(option: string | SavedViewsOption | undefined) {
     (typeof option === "object" ? option.store : undefined) ??
     localSavedViewsStore;
   const enabled = !!key;
+  const ticketMode = typeof option === "object" ? !!option.ticketMode : false;
 
   const [views, setViews] = useState<SavedView[]>(() =>
     key ? store.list(key) : [],
@@ -44,8 +50,10 @@ export function useSavedViews(option: string | SavedViewsOption | undefined) {
   const save = (name: string, draft: SavedViewDraft, id?: string) => {
     if (!key) return null;
     const saved = store.save(key, { id, name, ...draft });
-    store.setDefaultId(key, saved.id);
-    setDefaultIdState(saved.id);
+    if (!ticketMode) {
+      store.setDefaultId(key, saved.id);
+      setDefaultIdState(saved.id);
+    }
     setActiveId(saved.id);
     refresh();
     return saved;
@@ -70,6 +78,7 @@ export function useSavedViews(option: string | SavedViewsOption | undefined) {
 
   return {
     enabled,
+    ticketMode,
     views,
     active,
     activeId,

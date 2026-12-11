@@ -137,6 +137,8 @@ export interface QsRateRow {
   label: string;
   closed: number;
   open: number;
+  /** Version 18: what the row stands for when the name on screen is not enough (a manager's real name). Passed back to `onSelect`. */
+  id?: string;
 }
 
 /** Stacked columns, Closed under Open, on a Rate axis of 0 to 100%. Count and % are written in each segment, and again in the tooltip. */
@@ -146,12 +148,21 @@ export function QsRateColumns({
   xTitle,
   height = 340,
   empty = "Nobody is eligible for these filters",
+  onSelect,
+  canSelect,
+  smallBelow,
 }: {
   rows: QsRateRow[];
   label: string;
   xTitle: string;
   height?: number;
   empty?: string;
+  /** Version 18: click (or Enter on) the Open part of a column to see those gaps in Care Gaps, or the Closed part to see those members in Members. */
+  onSelect?: (label: string, part: "closed" | "open", id?: string) => void;
+  /** Version 18: columns that cannot be opened (for example an earlier year, which has no list) stay plain. Default: every column opens. */
+  canSelect?: (row: QsRateRow) => boolean;
+  /** Version 18: a group with fewer people than this is marked: dashed outline, "n=" under its name, a note in the tooltip and under the chart. */
+  smallBelow?: number;
 }) {
   const [ref, W] = useWidth();
   const padL = 52, padR = 10, padT = 10;
@@ -160,7 +171,8 @@ export function QsRateColumns({
   const tilt = v16() ? false : slot < 70;
   // Version 16: names are wrapped, and the space under the columns grows with the longest name (never more than 6 lines), so no name is cut or runs into the next.
   const wrapAt = Math.max(7, Math.floor(slot / 5.6));
-  const wrapped = v16() ? rows.map((r) => wrapLabel(r.label, wrapAt, 6)) : [];
+  const isSmall = (r: QsRateRow) => smallBelow !== undefined && r.closed + r.open > 0 && r.closed + r.open < smallBelow;
+  const wrapped = v16() ? rows.map((r) => [...wrapLabel(r.label, wrapAt, 6), ...(isSmall(r) ? [`n=${r.closed + r.open}, small`] : [])]) : [];
   const padB = v16() ? 34 + 13 * Math.max(1, ...wrapped.map((w) => w.length)) + 16 : (tilt ? 78 : 50) + 18;
   const ih = height - padT - padB;
   const bw = Math.min(88, slot * 0.7);
@@ -191,13 +203,40 @@ export function QsRateColumns({
           </text>
           {rows.map((r, i) => {
             const total = r.closed + r.open;
+            const small = isSmall(r);
             const cx = padL + slot * i + slot / 2;
             const hC = total ? (r.closed / total) * ih : 0;
             const hO = ih - hC;
-            const seg = (h: number, v: number, top: number, fg: string, fill: string) =>
+            const selectable = !!onSelect && (canSelect ? canSelect(r) : true);
+            const seg = (h: number, v: number, top: number, fg: string, fill: string, part: "closed" | "open") =>
               v > 0 && (
-                <g>
-                  <rect x={cx - bw / 2} y={top} width={bw} height={h} fill={fill} stroke={qs.color.primaryBackground} strokeWidth={1} />
+                <g
+                  {...(selectable && onSelect
+                    ? {
+                        role: "button",
+                        tabIndex: 0,
+                        "aria-label": `${r.label}, ${part === "closed" ? "Closed" : "Open"} ${n0(v)}. ${part === "closed" ? "Show these members in Members" : "Show these gaps in Care Gaps"}`,
+                        style: { cursor: "pointer", outline: "none" },
+                        onClick: () => onSelect(r.label, part, r.id),
+                        onKeyDown: (e: React.KeyboardEvent) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onSelect(r.label, part, r.id);
+                          }
+                        },
+                      }
+                    : {})}
+                >
+                  <rect
+                    x={cx - bw / 2}
+                    y={top}
+                    width={bw}
+                    height={h}
+                    fill={fill}
+                    stroke={small ? qs.color.primaryForeground : qs.color.primaryBackground}
+                    strokeWidth={small ? 1.5 : 1}
+                    strokeDasharray={small ? "4 3" : undefined}
+                  />
                   {h >= 34 && bw >= 44 ? (
                     <text textAnchor="middle" fontSize={11} fontWeight={700} fill={fg}>
                       <tspan x={cx} y={top + h / 2 - 2}>
@@ -224,12 +263,13 @@ export function QsRateColumns({
                     { color: closedColor(), text: `Closed ${n0(r.closed)} (${pct(r.closed, total)})` },
                     { color: openColor(), text: `Open ${n0(r.open)} (${pct(r.open, total)})` },
                   ],
+                  note: small ? `Small group: only ${total} ${total === 1 ? "person" : "people"}, so the rate can change a lot with one person.` : selectable ? "Click the red part to see these gaps in Care Gaps, the green part to see these members in Members" : undefined,
                 })}
               >
                 {!v15() && <title>{tipText}</title>}
                 <rect x={cx - slot / 2} y={padT} width={slot} height={ih} fill="transparent" />
-                {seg(hC, r.closed, y(0) - hC, onBar(), closedColor())}
-                {seg(hO, r.open, y(0) - hC - hO, onBar(), openColor())}
+                {seg(hC, r.closed, y(0) - hC, onBar(), closedColor(), "closed")}
+                {seg(hO, r.open, y(0) - hC - hO, onBar(), openColor(), "open")}
                 <text
                   x={cx}
                   y={y(0) + 16}
@@ -255,6 +295,11 @@ export function QsRateColumns({
         </svg>
       )}
       <TipBox tip={tip} width={W} />
+      {smallBelow !== undefined && rows.some(isSmall) && (
+        <Typography sx={{ fontSize: 12, color: qs.color.mutedText, pt: 0.5 }}>
+          Dashed columns are small groups (fewer than {smallBelow} people). One person can move their rate a lot.
+        </Typography>
+      )}
     </Box>
   );
 }
@@ -370,7 +415,10 @@ export function QsRateBars({
   empty = "No manager has an eligible member for these controls",
   dividerAt,
   padRows = 0,
+  onSelect,
 }: {
+  /** Version 18: click the open part of a bar to see those gaps in Care Gaps, the closed part to see those members in Members. A row without an `id` stays plain. */
+  onSelect?: (label: string, part: "closed" | "open", id: string) => void;
   /** Version 15: blank rows added under the last one, so this chart is as tall as the one beside it and their descriptions start on the same line. */
   padRows?: number;
   rows: QsRateRow[];
@@ -454,8 +502,26 @@ export function QsRateBars({
                   const w = x(start + v) - x0;
                   start += v;
                   if (v <= 0) return null;
+                  const pick = onSelect && r.id !== undefined ? onSelect : undefined;
                   return (
-                    <g key={k}>
+                    <g
+                      key={k}
+                      {...(pick
+                        ? {
+                            role: "button",
+                            tabIndex: 0,
+                            "aria-label": `${r.label}, ${k === "closed" ? "Closed" : "Open"} ${n0(v)}. ${k === "closed" ? "Show these members in Members" : "Show these gaps in Care Gaps"}`,
+                            style: { cursor: "pointer", outline: "none" },
+                            onClick: () => pick(r.label, k, r.id as string),
+                            onKeyDown: (e: React.KeyboardEvent) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                pick(r.label, k, r.id as string);
+                              }
+                            },
+                          }
+                        : {})}
+                    >
                       <rect x={x0} y={top + 6} width={Math.max(1, w)} height={rowH - 12} fill={color[k]} stroke={qs.color.primaryBackground} strokeWidth={1} />
                       {w >= (v15() ? `${n0(v)} - ${pct(v, total)}`.length * 6.6 + 10 : 84) ? (
                         <text x={x0 + w / 2} y={top + rowH / 2 + 4} textAnchor="middle" fontSize={11} fontWeight={700} fill={fg[k]}>

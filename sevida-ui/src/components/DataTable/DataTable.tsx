@@ -24,6 +24,7 @@ import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import PushPinIcon from "@mui/icons-material/PushPin";
 import CloseIcon from "@mui/icons-material/Close";
 import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
+import PrintOutlinedIcon from "@mui/icons-material/PrintOutlined";
 import { EmptyState } from "../Feedback/EmptyState";
 import { Button, IconButton } from "../Button/Button";
 import { SelectField } from "../Form/fields";
@@ -50,8 +51,8 @@ import { useSavedViews } from "./useSavedViews";
 import type { SavedViewsOption } from "./useSavedViews";
 import { sameColumns, sameJson } from "./savedViews";
 import { titleCase } from "../../utils/titleCase";
-import { exportAs, exportFormatLabel } from "./exportFile";
-import type { ExportFormat } from "./exportFile";
+import { exportAs, exportFormatLabel, printSheets } from "./exportFile";
+import type { ExportChoice } from "./exportFile";
 import type { SavedView, SavedViewDraft } from "./savedViews";
 import type { Column, FilterState, FilterValue, SortState } from "./types";
 
@@ -98,7 +99,16 @@ export interface DataTableProps<T> {
    */
   exportFile?: string;
   /** Which formats the Export menu offers. Default all three: `["csv", "xlsx", "pdf"]`. */
-  exportFormats?: ExportFormat[];
+  exportFormats?: ExportChoice[];
+  /**
+   * Optional look of the Export button. `icon: "printer"` shows a printer instead of the download arrow; `labels` renames menu items;
+   * `printedBy` adds "Printed by ..." to the top of a PDF and a printout. Leave out for the original Export button.
+   */
+  exportMenu?: {
+    icon?: "printer";
+    labels?: Partial<Record<ExportChoice, string>>;
+    printedBy?: string;
+  };
   /** How many columns people may pin (keep in view while scrolling sideways). Default 3. */
   maxPinned?: number;
   searchPlaceholder?: string;
@@ -114,6 +124,8 @@ export interface DataTableProps<T> {
   columnsPanel?: { tableOrder?: boolean; search?: boolean; groups?: string[]; clearSelections?: boolean; resetLabel?: string; clearFilters?: boolean };
   /** Filters panel: Apply first, then Clear Filters (default is Clear Filters, then Apply). */
   applyFirst?: boolean;
+  /** Headings that group the filters in the Filters panel, in order. A filter picks its heading with `filterGroup`. */
+  filterGroups?: string[];
   /** Remembers which columns the user showed / hid / reordered, in this browser, under this name. Leave out to not remember. */
   storageKey?: string;
   /** Heading of the message shown when the search or filters match nothing. Default "No results match". */
@@ -227,12 +239,14 @@ export function DataTable<T>({
   toolbarActions,
   exportFile,
   exportFormats: exportFormatsProp,
+  exportMenu,
   maxPinned = 3,
   searchPlaceholder,
   searchPlaceholderCompact,
   searchOnEnter,
   columnsPanel,
   applyFirst,
+  filterGroups,
   storageKey,
   noResultsTitle = "No results match",
   search: searchProp,
@@ -431,7 +445,7 @@ export function DataTable<T>({
 
   const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const [exporting, setExporting] = useState(false);
-  const runExport = async (format: ExportFormat) => {
+  const runExport = async (format: ExportChoice) => {
     setExportAnchor(null);
     setExporting(true);
     try {
@@ -453,18 +467,19 @@ export function DataTable<T>({
         typeof title === "string" || typeof title === "number"
           ? String(title)
           : String(exportFile);
-      await exportAs(
-        format,
-        {
-          title: heading,
-          lines: [
-            `${processed.length} rows · exported ${usDate(new Date())}`,
-            ...(used.length ? [`Filters: ${used.join("; ")}`] : []),
-          ],
-          sheets: [{ name: heading, head: cols.map((c) => c.header), body }],
-        },
-        String(exportFile),
-      );
+      const doc = {
+        title: heading,
+        lines: [
+          ...(exportMenu?.printedBy && (format === "pdf" || format === "print")
+            ? [`Printed by ${exportMenu.printedBy} on ${usDate(new Date())}`]
+            : []),
+          `${processed.length} rows · ${format === "print" ? "printed" : "exported"} ${usDate(new Date())}`,
+          ...(used.length ? [`Filters: ${used.join("; ")}`] : []),
+        ],
+        sheets: [{ name: heading, head: cols.map((c) => c.header), body }],
+      };
+      if (format === "print") printSheets(doc);
+      else await exportAs(format, doc, String(exportFile));
     } finally {
       setExporting(false);
     }
@@ -486,7 +501,11 @@ export function DataTable<T>({
               aria-haspopup={exportFormats.length > 1 ? "menu" : undefined}
               variant="boxed"
             >
-              <FileDownloadOutlinedIcon />
+              {exportMenu?.icon === "printer" ? (
+                <PrintOutlinedIcon />
+              ) : (
+                <FileDownloadOutlinedIcon />
+              )}
             </IconButton>
           </span>
         </Tooltip>
@@ -497,7 +516,7 @@ export function DataTable<T>({
         >
           {exportFormats.map((f) => (
             <MenuItem key={f} onClick={() => void runExport(f)}>
-              {exportFormatLabel[f]}
+              {exportMenu?.labels?.[f] ?? exportFormatLabel[f]}
             </MenuItem>
           ))}
         </Menu>
@@ -591,6 +610,9 @@ export function DataTable<T>({
     const next = { ...panelFilters };
     if (value === undefined) delete next[key];
     else next[key] = value;
+    // A filter that follows this one (County follows State) starts again, since its old choice may not exist now.
+    for (const c of allColumnDefs)
+      if ((c.filter as { dependsOn?: string } | undefined)?.dependsOn === key) delete next[c.key];
     setDraft(next);
   };
   const draftDirty =
@@ -669,7 +691,7 @@ export function DataTable<T>({
           textOverflow: "ellipsis",
           whiteSpace: "nowrap" as const,
         }
-      : { width: c.width };
+      : { width: c.width, ...(c.minWidth !== undefined ? { minWidth: c.minWidth } : {}) };
   };
 
   const headRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -994,6 +1016,7 @@ export function DataTable<T>({
                     columns={allColumnDefs}
                     filters={panelFilters}
                     onChange={changePanelFilter}
+                    groups={filterGroups}
                   />
                 )}
               </Stack>
@@ -1457,6 +1480,7 @@ export function DataTable<T>({
                 columns={allColumnDefs}
                 filters={panelFilters}
                 onChange={changePanelFilter}
+                groups={filterGroups}
               />
             )}
           </RailPanel>

@@ -17,7 +17,7 @@ import { Button } from "sevida-ui";
  * To add a version: add a row here (with its date), then read `useVersion().id` where the screens differ.
  * Never edit the behaviour of an older version: version 1 stays exactly as it was on its date.
  */
-export type VersionId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
+export type VersionId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18;
 export interface VersionInfo {
   id: VersionId;
   name: string;
@@ -325,10 +325,69 @@ export const VERSIONS: VersionInfo[] = [
       "One primary care manager per member everywhere (header, Members list, Care Gaps list and details, Providers tab, dashboards). Before, the list and details showed the manager from the member's file and the header and dashboards showed another name.",
     ],
   },
+  {
+    id: 17,
+    name: "Version 17 - Madigan POC",
+    date: "2026-12-01",
+    summary: "Version 16 reviewed against the Madigan POC tickets, one ticket at a time. Versions 16 and older stay exactly as they were.",
+    changes: [
+      "Everything in Version 16 stays. Versions 16 and older are as they were.",
+      "Member List and Search (FR-406 / FR-407): the Members list has three new clinical filters: Diagnosis (pick one or more), Medication (pick one or more) and Latest HbA1c band. They are in the Filters panel only, not in the Columns panel.",
+      "Member List and Search (Search story): the search box reads 'Search by Member Name or Member ID' and matches only the member name and the Member ID (not the Primary Care Manager, not Date of Birth). Results update while typing: Enter is not needed. Name matching is partial and ignores case, and it reads the name as shown ('Jane M Doe'). Search works together with the filters and the title count shows the combined result. Partial Member IDs match too; accents are not ignored.",
+      "Member List and Search: Export is open to every role that can open the Members list. A Care manager or Clinician exports only the members they can see.",
+      "Member List, Export: the button is a printer icon (tooltip 'Export'). Its menu is Export as .csv, Export as PDF, Export as .xlsx and Print. Print and the PDF list the current results and the selected columns, in landscape, with the heading row on every page, and start with 'Printed by (name) on (date)'. Developer note: every export and print should be written to the Member Access Audit Log.",
+      "Member List, Export: a new demo role, IT staff, sees what the Administrator sees but has no Print option (use 'View as' in the header).",
+      "Member List, Saved Views: the eye icon's tooltip is 'Saved Views: (name of view)'. The menu is Reset to System default, Reset to My Default, your views, Save Current View and Manage Views. Reset to System default and Reset to My Default are greyed when the table is already exactly that view; Save Current View is greyed until something changed. Saving does not make the view your default: pick it in Manage Views.",
+      "Member List, Saved Views: two views cannot share a name (also when renaming), deleting asks first, and deleting your default view says that the list now opens on the system default. Each role has its own saved views.",
+      "Member List (Members Page story): the title count follows the search and filters ('Members List (12)', not '12 of 300'). The Columns panel's reset button says 'Reset to System Default'.",
+      "Member List: a member's row lists every open gap and every closed gap with its measurement year (for example 'BCS - Breast Cancer Screening (2026)' and '(2025)'). # Open Gaps counts the open gaps of all years, # Closed Gaps counts the closed ones, and the Open Gap Name and Closed Gap Name filters find both years. Earliest Gap Due Date is the earliest across the open gaps; a gap of an earlier year was due on 31 December of that year. Recommended Action is for that earliest gap.",
+      "Member List: saved views of the Members list stay when the page is refreshed (the demo still clears column choices on refresh). A view is kept in this browser only.",
+      "Not in the story, kept from earlier tickets: the '# Closed Gaps' column and the DoD ID column (both hidden by default).",
+      "Open points for Shriya / Madigan: the 'Data Source' column of the format table is empty; Gender and Military Status Type 4 values; the length of Recommended Action; the format of Clinic; the Outreach Status values ('Unable to Contact', 'Scheduled'). The story says 'Next Visit' in one place and 'Next Appointment' in another, and its age example ('43 years 2 days') does not follow its own rule (years and months): the mockup uses 'Next Appointment' and years and months.",
+      "Member List, Filters (Members Page filters story): the Filters panel has headings: Demographics (Date of Birth, Age, Minimum age, Maximum age, Gender, Military Status, Race, Ethnicity, State, County), Care Gaps (# Open Gaps, Gap Name, Measurement Year, Gap Status, Gap Identified Date, Gap Closed Date) and Clinical (Diagnosis, Medication, Latest HbA1c band). Apply and Clear Filters stay frozen at the top; the table changes only after Apply. Date filters show 'From' and 'To (optional)'.",
+      "Member List, Filters: Age is one filter, 'All Age Ranges' by default. Pick the standard ranges or the measure ranges (BCS-E 40-74, CCS-E 21-64, COL-E 45-75, GSD 18-75, WCV 3-21, age on 31 December), or type a minimum with an optional maximum in years or months. There is no separate Age Group filter. # Open Gaps is 'At Least' and 'At Most'. Gender has Male, Female, Unknown and Other (the Gender column shows Other too). Gap Name reads 'BCS-E - Breast Cancer Screening' ... 'WCV - Child and Adolescent Well-Care Visits'. Gap Status is Open and Closed ('Unknown' is not shown: no member has an unknown gap status).",
+      "Member List, Filters: Measurement Year (2025, 2026, pick one or more) works together with Gap Name, Gap Status and # Open Gaps: 'Open' + '2025' finds members with an open gap in 2025. Gap Identified Date and Gap Closed Date only match gaps of the current year, because the sample data has no such dates for earlier years. Closed Gap Name, Earliest Gap Due Date and # Closed Gaps are no longer filters (the story strikes out Closed Gaps).",
+      "Member List, Filters: State lists the 50 states. County lists only the counties of the chosen State (and starts again when the State changes); with no State chosen it lists every county with its state ('Cook County, Illinois'). Demo county list (about 3,100 names from an open data set): in the product Leap creates and maintains the State and County lists.",
+      "Open for Shriya: Race and Ethnicity use our list ('Other race', 'Two or more races', 'Declined' and 'Unknown' are not all FHIR values). The story names Gap Name codes both as 'BCS-E' and as 'BCS', and 'WCV' both as 'Child and Adolescent Well-Care Visits' and as 'Well Child Visit': the filter follows the filter list, the columns follow the format table.",
+      "Developer note: search should answer within 2 seconds. The mockup searches in the browser, so this is not shown here.",
+      "Naming: the Members Page story strikes out 'Tricare' and calls the column Member ID, so the mockup keeps 'Member ID'.",
+    ],
+  },
+  {
+    id: 18,
+    name: "Research Version",
+    date: "2026-12-11",
+    summary: "Version 17 reviewed again (research review of Version 16). Goal: number, then people, then action. Versions 17 and older stay exactly as they were.",
+    changes: [
+      "Everything in Version 17 stays. Versions 17 and older are as they were.",
+      "Care Gaps list opens on Status = Open, so the title matches the open count in Analytics (758, not 1,056). Pick Closed or Excluded in Gap Status to see them.",
+      "Gap Status filter: with nothing picked, clicking one status (for example Open) shows only that status. Before, every box started ticked and a click unticked it. Also on the Members list.",
+      "Care Gaps list: Due Date sits next to the Member Name, and the list is sorted by Priority, then Due Date, then Member Name.",
+      "Care Gaps list: 'Due in the next 14 days' is a number above the list. Click it to show those open gaps, click again to clear. The Due Date filter also has a 'Next 14 days' quick pick.",
+      "Care Gaps list: a switch 'One row per person' gathers a member's gaps with the same status into one row (the Gap Name column lists them).",
+      "Care Gaps, member Care Gaps tab: the Evidence column shows the whole text and wraps, with no '...see more'.",
+      "Member header: the Phone Number shows without opening the details.",
+      "Care Gap page: the title is the gap only (the member's name is in the breadcrumb and the member header). The one-row Gap Summary table is now four labelled fields.",
+      "Care Gap page: Log a call, Assign to someone and Add proof open a small sample panel, marked 'Proposed - needs requirement'. Save stores nothing.",
+      "Analytics, Overview: the numbers and the columns of the chart open the Care Gaps list already filtered (Members With Open Gaps lists people). The two charts are one stacked chart, the measure with the lowest closed rate first. The table lists only members with an open gap, in seven columns.",
+      "Analytics, measure tabs: the Measure Rate is the first, larger number. Closed Gaps Count and Open Gaps Count open the Care Gaps list for that measure. Small groups (fewer than 10 people) in the Gaps By charts have a dashed outline and 'n='. 'Gaps By Sex' is gone on BCS and CCS.",
+      "Analytics: smaller date boxes, and card text cut to its first sentence (the full text is in the (i)). 'Better' and 'Worse' use the design system's main green and red (5.1 to 1 and 5.0 to 1 on white).",
+      "Analytics uses 'Gender' and 'Member ID', and run times say 'CT' (not 'CST').",
+      "Admin: the failed run of 13 Oct is listed, with a Status column and a Reason column, and no numbers. A failed run still cannot be picked as the data version.",
+      "CCS rule: the HPV line says '4 years prior to or during the measurement period'. To check against the CCS measure specification (the mockup has only the data ingestion spec).",
+      "The notes that name a person's dashboard on HEDIS Inputs and DCS are gone. 'Sonata' on screen reads 'Sevida' (the words are swapped in what you see; exported files and code comments are unchanged).",
+      "Not changed on purpose: Age Min and Age Max stay next to Age Range.",
+      "Fixes, round 2. Analytics numbers now open a list with the same count: Open numbers open Care Gaps, Closed numbers for one measure open the Members list (Closed). The Overview Closed total is plain text ('Counts gaps, not people.').",
+      "Fixes, round 2. Analytics filters travel with the click (Military Status, Gender, Age Range, Age Min/Max, Race, Ethnicity, PCM, Population). The list says 'Filters from Analytics' with a 'Clear Analytics filters' button. An older Run Date, or a filter that cannot be carried, shows the number as plain text.",
+      "Fixes, round 2. Every segment of the Gaps By charts (Age, Race, Ethnicity, Gender, Military, PCM) and the annual Trend columns (current year) open the list. Quarterly and monthly Trend lines are not clickable.",
+      "Fixes, round 2. Member header counts the current year only ('3'), with a small '+2 from earlier years' link. The Care Gaps tab shows earlier years in their own table as 'Not met' (grey chip), not 'Open'. The Members list '# Open Gaps' also counts the current year only.",
+      "Fixes, round 2. One row per person lists every gap's action, one per line, with the measure code. 'Due in the next 14 days' is a button next to the tabs. The Overview chart fits on the first screen at 1440x900, and the Care Gaps list shows 7 full rows. The Evidence column is wider.",
+    ],
+  },
 ];
 /** Versions 5 and 6 are the Analytics redesign experiments (own pages). Version 7 goes back to the Version 4 dashboard. */
 export const isRedesign = (id: number) => id === 5 || id === 6;
-export const LATEST_VERSION: VersionId = 16;
+export const LATEST_VERSION: VersionId = 18;
 
 const KEY = "sevida-mockup-version";
 const isId = (x: unknown): x is VersionId =>

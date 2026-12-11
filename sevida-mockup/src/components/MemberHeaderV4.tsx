@@ -32,6 +32,7 @@ import { pcmOf } from "../v7Data";
 export function MemberHeaderV4({
   m,
   openGaps,
+  earlierOpen,
   closedGaps,
   updated,
   nameTo,
@@ -40,6 +41,8 @@ export function MemberHeaderV4({
 }: {
   m: Member;
   openGaps: number;
+  /** Version 18: open gaps of earlier measurement years, not counted in `openGaps`. Shown as a link to the Care Gaps tab. */
+  earlierOpen?: number;
   /** Version 16: the number of measures with a closed care gap (SevidaLite count ticket). */
   closedGaps?: number;
   updated?: Date;
@@ -154,6 +157,11 @@ export function MemberHeaderV4({
               ) : (
                 openGaps
               )}
+              {earlierOpen ? (
+                <Link component={RouterLink} to={`/members/${m.id}?tab=gaps`} underline="always" color="secondary" sx={{ display: "block", fontSize: ".8125rem" }}>
+                  {`+${earlierOpen} from earlier years`}
+                </Link>
+              ) : null}
             </Field>
             {getVersion() >= 16 && closedGaps !== undefined && (
               <Field label="Closed Care Gaps">
@@ -169,6 +177,8 @@ export function MemberHeaderV4({
             {/* Version 16: the member's Primary Care Manager and Clinic, the same as the Members list and Care Gaps. */}
             {getVersion() >= 16 && <Field label="Primary Care Manager">{pcmOf(m) === NO_PCP ? "Unassigned" : pcmOf(m)}</Field>}
             {getVersion() >= 16 && <Field label="Clinic">{clinicOf(m)}</Field>}
+            {/* Version 18: the phone number is visible without opening the details, so care staff can call from the header. */}
+            {getVersion() >= 18 && <Field label="Phone Number">{p.phone}</Field>}
           </Box>
           <Box
             sx={{

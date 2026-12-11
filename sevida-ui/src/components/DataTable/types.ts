@@ -10,12 +10,12 @@ export interface SortState {
 /** How a column can be filtered in the Filters panel. */
 export type ColumnFilter =
   | { type: "text" } //                                  free text: "contains"
-  | { type: "select"; options: Option[]; required?: boolean; ordered?: boolean } // pick one value (or All). With `required` there is no All: the filter always has a value and starts as the first option (for example a Measurement year). Options are listed A to Z by label, except for a `required` filter or when `ordered` is set, which keep your order
-  | { type: "multiselect"; options: Option[]; ordered?: boolean } // pick several values. Options are listed A to Z by label; set `ordered` to keep your own order when the values have a natural one (age groups, stages, size bands)
-  | { type: "dateRange"; presets?: DatePreset[] } //    From / To dates (needs accessor returning a Date or "YYYY-MM-DD"). `presets` adds quick-pick buttons above the dates
+  | { type: "select"; options: Option[]; required?: boolean; ordered?: boolean; allLabel?: string; optionsFor?: (filters: FilterState) => Option[]; dependsOn?: string } // pick one value (or All). With `required` there is no All: the filter always has a value and starts as the first option (for example a Measurement year). Options are listed A to Z by label, except for a `required` filter or when `ordered` is set, which keep your order
+  | { type: "multiselect"; options: Option[]; ordered?: boolean; allLabel?: string; pickOneFromAll?: boolean } // pick several values. Options are listed A to Z by label; set `ordered` to keep your own order when the values have a natural one (age groups, stages, size bands)
+  | { type: "dateRange"; presets?: DatePreset[]; labelled?: boolean } //    From / To dates (needs accessor returning a Date or "YYYY-MM-DD"). `presets` adds quick-pick buttons above the dates
   | { type: "numberUnit"; units: NumberUnit[]; bound: "min" | "max" } // A number plus a unit picked from a list (for example Age Min: 18 + year). The accessor returns the row's value in the SMALLEST unit (for age, completed months). "min" keeps rows at or above number x unit; "max" keeps rows below (number + 1) x unit, so "up to 5 years" includes someone who is 5 years 3 months.
   | { type: "numberCompare"; keepOperator?: boolean } //  An operator (=, <, <=, >, >=) plus a whole number of 0 or more (for example # Open Gaps >= 2). The accessor returns a number. With `keepOperator`, an operator picked before the number is typed is kept (otherwise it falls back to =).
-  | { type: "numberRange"; min?: number; max?: number }; // From / To numbers, such as age (needs accessor returning a number). Give `min` and `max` to add a two-handle slider above the From / To boxes; both stay in step. A slider left at both ends means no filter
+  | { type: "numberRange"; min?: number; max?: number; labels?: { from: string; to: string } }; // From / To numbers, such as age (needs accessor returning a number). Give `min` and `max` to add a two-handle slider above the From / To boxes; both stay in step. A slider left at both ends means no filter
 
 /** One unit of a `numberUnit` filter. `perUnit` is how many of the smallest unit it holds (year = 12 when the accessor counts months). */
 export interface NumberUnit {
@@ -61,6 +61,8 @@ export interface Column<T> {
   sortable?: boolean;
   align?: "left" | "right" | "center";
   width?: number | string;
+  /** The column never gets narrower than this (a plain `width` is only a hint: a wide table squeezes it). Opt-in; text in the column wraps. */
+  minWidth?: number | string;
   /** Phone cards: use this column as the card's title. If none is marked, the first column is used. */
   primary?: boolean;
   /** Phone cards: leave this column out. */
@@ -94,6 +96,8 @@ export interface Column<T> {
   filterOrder?: number;
   /** Only a filter: no column in the table, the Columns panel or the export. Give it an `accessor` (or `filterAccessor`) for the value it filters on. */
   filterOnly?: boolean;
+  /** Heading this filter sits under in the Filters panel (see the `filterGroups` prop of DataTable for the order of the headings). */
+  filterGroup?: string;
   /** Include this column in the search box. Default true for any column with an `accessor`; set false to leave it out. */
   searchable?: boolean;
   /** Heading this column sits under in the Columns panel (for example "Demographics", "Care Gaps"). When any column has one, the panel lists the columns without a group first, then each group with its columns A to Z. The table itself keeps the order of the `columns` array. */

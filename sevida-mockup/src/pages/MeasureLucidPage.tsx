@@ -96,7 +96,7 @@ const lucidStamp = (x: Date) => {
   const d = x.getDate();
   const th = d % 10 === 1 && d !== 11 ? "st" : d % 10 === 2 && d !== 12 ? "nd" : d % 10 === 3 && d !== 13 ? "rd" : "th";
   const h = x.getHours();
-  return `${d}${th} ${x.toLocaleString("en-US", { month: "long" })}, ${x.getFullYear()} @ ${h % 12 || 12}:${String(x.getMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} CST`;
+  return `${d}${th} ${x.toLocaleString("en-US", { month: "long" })}, ${x.getFullYear()} @ ${h % 12 || 12}:${String(x.getMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} ${getVersion() >= 18 ? "CT" : "CST"}`;
 };
 
 /** The three Trend Timeframe descriptions, word for word from the Lucid chart. */
@@ -605,6 +605,10 @@ interface RunRow {
   den: number;
   rate: number;
   closedChange: number | null;
+  /** Version 18: the run's own status ("Completed", "Failed"...) and the reason. A failed run has no numbers. */
+  status?: string;
+  reason?: string;
+  failed?: boolean;
 }
 
 export function Admin({ code, all = false }: { code: MeasureCode; all?: boolean }) {
@@ -612,8 +616,46 @@ export function Admin({ code, all = false }: { code: MeasureCode; all?: boolean 
   // Version 16 (review): the run history is written like the headers: the run date as "16th Oct, 2026 @ 2:00 AM CST", "1st Jan 2026", the rate with two decimals.
   // Version 16 (second review): no Measure dropdown. With `all` the table lists every measure, one row for each run and measure, with a Measure column.
   const v16 = getVersion() >= 16;
-  const { choices } = useRun();
+  const { choices, runs } = useRun();
+  // Version 18: the failed run of 13 Oct is in the list, with a Status and a Reason column. A failed run publishes nothing, so it has no numbers.
+  const v18 = getVersion() >= 18;
   const rows = useMemo<RunRow[]>(() => {
+    if (v18) {
+      const keep18 = getAsOfStep();
+      const everyone18 = allMembers();
+      const codes18: MeasureCode[] = all ? measures.map((m) => m.code).sort() : [code];
+      const list = runs.slice(0, 11).map((r) => {
+        if (!r.selectable) return { r, ts: null };
+        setAsOfStep(r.step);
+        return { r, ts: codes18.map((c) => ({ c, t: tally(everyone18, c, YEAR) })) };
+      });
+      setAsOfStep(keep18);
+      return list.slice(0, 10).flatMap(({ r, ts }, i) =>
+        codes18.map((c, k) => {
+          const t = ts?.[k]?.t;
+          const prev = list.slice(i + 1).find((x) => x.ts)?.ts?.[k];
+          return {
+            id: all ? `${r.id}-${c}` : r.id,
+            runId: r.id,
+            order: r.at.getTime() * 10 + (codes18.length - k),
+            measure: gapShort(c),
+            start: ordDate(new Date(YEAR, 0, 1)),
+            end: ordDate(new Date(YEAR, 11, 31)),
+            runAt: r.at,
+            evaluated: t ? everyone18.length : 0,
+            initial: t ? t.denominator + t.excluded : 0,
+            excluded: t?.excluded ?? 0,
+            num: t?.met ?? 0,
+            den: t?.denominator ?? 0,
+            rate: t?.rate ?? 0,
+            closedChange: t && prev ? t.met - prev.t.met : null,
+            status: r.status,
+            reason: r.note,
+            failed: !t,
+          } as RunRow;
+        }),
+      );
+    }
     const keep = getAsOfStep();
     const everyone = allMembers();
     const codes: MeasureCode[] = all ? measures.map((m) => m.code).sort() : [code];
@@ -644,7 +686,8 @@ export function Admin({ code, all = false }: { code: MeasureCode; all?: boolean 
         };
       }),
     );
-  }, [choices]);
+  }, [choices, runs, v18]);
+  const dash = "–";
   return (
     <QsSheet>
       <QsTile cols={36} title="Measurement Run History">
@@ -662,12 +705,13 @@ export function Admin({ code, all = false }: { code: MeasureCode; all?: boolean 
             { key: "start", header: "Measurement Start", value: (r) => r.start, nowrap: true },
             { key: "end", header: "Measurement End", value: (r) => r.end, nowrap: true },
             { key: "at", header: "Run Date/Time", value: (r) => (all ? r.order : r.runAt.getTime()), render: (r) => (v16 ? runStamp(r.runAt) : fmtRunTime(r.runAt)), nowrap: true },
-            { key: "ev", header: "Members Evaluated", value: (r) => r.evaluated, render: (r) => n0(r.evaluated), align: "right" },
-            { key: "init", header: "Initial Population", value: (r) => r.initial, render: (r) => n0(r.initial), align: "right" },
-            { key: "den", header: "Total Eligible", value: (r) => r.den, render: (r) => n0(r.den), align: "right" },
-            { key: "exc", header: "Excluded", value: (r) => r.excluded, render: (r) => n0(r.excluded), align: "right" },
-            { key: "num", header: "Numerator (Closed)", value: (r) => r.num, render: (r) => n0(r.num), align: "right" },
-            { key: "rate", header: all ? "Rate (%)" : `${short} Rate (%)`, value: (r) => r.rate, render: (r) => r.rate.toFixed(v16 ? 2 : 1), align: "right" },
+            ...(v18 ? [{ key: "status", header: "Status", value: (r: RunRow) => r.status ?? "", nowrap: true }] : []),
+            { key: "ev", header: "Members Evaluated", value: (r) => r.evaluated, render: (r) => (r.failed ? dash : n0(r.evaluated)), align: "right" },
+            { key: "init", header: "Initial Population", value: (r) => r.initial, render: (r) => (r.failed ? dash : n0(r.initial)), align: "right" },
+            { key: "den", header: "Total Eligible", value: (r) => r.den, render: (r) => (r.failed ? dash : n0(r.den)), align: "right" },
+            { key: "exc", header: "Excluded", value: (r) => r.excluded, render: (r) => (r.failed ? dash : n0(r.excluded)), align: "right" },
+            { key: "num", header: "Numerator (Closed)", value: (r) => r.num, render: (r) => (r.failed ? dash : n0(r.num)), align: "right" },
+            { key: "rate", header: all ? "Rate (%)" : `${short} Rate (%)`, value: (r) => r.rate, render: (r) => (r.failed ? dash : r.rate.toFixed(v16 ? 2 : 1)), align: "right" },
             {
               key: "cchg",
               header: "Closed Δ",
@@ -675,6 +719,7 @@ export function Admin({ code, all = false }: { code: MeasureCode; all?: boolean 
               render: (r) => (r.closedChange === null ? "" : `${r.closedChange > 0 ? "+" : ""}${r.closedChange}`),
               align: "right",
             },
+            ...(v18 ? [{ key: "reason", header: "Reason", value: (r: RunRow) => r.reason ?? "", render: (r: RunRow) => <Box sx={{ minWidth: 340 }}>{r.reason}</Box> }] : []),
           ]}
         />
       </QsTile>

@@ -9,11 +9,14 @@ export interface ExportSheet {
 }
 
 export type ExportFormat = "csv" | "xlsx" | "pdf";
+/** What the Export menu can offer: a file, or the printer. */
+export type ExportChoice = ExportFormat | "print";
 
-export const exportFormatLabel: Record<ExportFormat, string> = {
+export const exportFormatLabel: Record<ExportChoice, string> = {
   csv: "CSV (.csv)",
   xlsx: "Excel (.xlsx)",
   pdf: "PDF (.pdf)",
+  print: "Print",
 };
 
 /** Plain text for one cell: dates as MM/DD/YYYY, empty as nothing. */
@@ -153,6 +156,65 @@ export async function downloadPdf(
         .finalY + 18;
   }
   pdf.save(`${fileName}.pdf`);
+}
+
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/**
+ * Prints the same sheets through the browser's print window: a title, the short lines under it, then each sheet as a table.
+ * Landscape, the heading row repeats on every page, and a row is never split across two pages.
+ */
+export function printSheets(doc: {
+  title: string;
+  lines?: string[];
+  sheets: ExportSheet[];
+}) {
+  const widest = Math.max(...doc.sheets.map((s) => s.head.length));
+  const fontPt = widest > 18 ? 6 : widest > 10 ? 7 : 9;
+  const tables = doc.sheets
+    .map(
+      (s) => `${doc.sheets.length > 1 || s.name ? `<h2>${escapeHtml(s.name)}</h2>` : ""}
+<table><thead><tr>${s.head.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead>
+<tbody>${s.body
+        .map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(text(c))}</td>`).join("")}</tr>`)
+        .join("")}</tbody></table>`,
+    )
+    .join("");
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(doc.title)}</title><style>
+@page { size: landscape; margin: 12mm; }
+body { font-family: Arial, Helvetica, sans-serif; color: #111; }
+h1 { font-size: 16pt; margin: 0 0 6pt; }
+h2 { font-size: 11pt; margin: 14pt 0 4pt; }
+p { font-size: 9pt; color: #555; margin: 0 0 3pt; }
+table { border-collapse: collapse; width: 100%; margin-top: 8pt; font-size: ${fontPt}pt; }
+thead { display: table-header-group; }
+th { background: #1d1d60; color: #fff; text-align: left; }
+th, td { border: 0.5pt solid #bbb; padding: 3pt 4pt; vertical-align: top; }
+tr { page-break-inside: avoid; }
+tbody tr:nth-child(even) td { background: #f5f5f8; }
+</style></head><body><h1>${escapeHtml(doc.title)}</h1>${(doc.lines ?? [])
+    .map((l) => `<p>${escapeHtml(l)}</p>`)
+    .join("")}${tables}</body></html>`;
+  const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText =
+    "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
+  document.body.appendChild(frame);
+  const w = frame.contentWindow;
+  if (!w) {
+    frame.remove();
+    return;
+  }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  w.onafterprint = () => setTimeout(() => frame.remove(), 500);
+  // Give the page a moment to lay out before the print window opens.
+  setTimeout(() => {
+    w.focus();
+    w.print();
+  }, 150);
 }
 
 /** Download the same sheets as CSV (first sheet only), Excel or PDF. */

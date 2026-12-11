@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { ReactNode } from "react";
+import { Link as RouterLink } from "react-router-dom";
 import { Autocomplete, Box, Chip, InputAdornment, TextField as MuiTextField, Typography } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import { AutocompleteField, InfoBanner, InfoTip, SelectField, tokens } from "sevida-ui";
@@ -27,7 +28,7 @@ export const runStamp = (x: Date) => {
   const d = x.getDate();
   const th = d % 10 === 1 && d !== 11 ? "st" : d % 10 === 2 && d !== 12 ? "nd" : d % 10 === 3 && d !== 13 ? "rd" : "th";
   const h = x.getHours();
-  return `${d}${th} ${x.toLocaleString("en-US", { month: "short" })}, ${x.getFullYear()} @ ${h % 12 || 12}:${String(x.getMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} CST`;
+  return `${d}${th} ${x.toLocaleString("en-US", { month: "short" })}, ${x.getFullYear()} @ ${h % 12 || 12}:${String(x.getMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} ${getVersion() >= 18 ? "CT" : "CST"}`;
 };
 
 /** A manager the way the board writes it: "James Mitchell - NPI: 1234567893" (no "Dr."). Members without a manager read Unassigned. */
@@ -139,6 +140,16 @@ export const facts = {
   "& > div": { whiteSpace: "nowrap", pr: 3 },
   "& > div + div": { borderLeft: qs.tile.border, pl: 3 },
 } as const;
+/** Version 18: the header boxes use less height, so more of the dashboard fits on the first screen. */
+export const boxSxCompact = { ...boxSx, p: "6px 12px" } as const;
+export const factsCompact = {
+  ...facts,
+  rowGap: 0.25,
+  fontSize: 12.5,
+  lineHeight: 1.3,
+  "& > div": { whiteSpace: "nowrap", pr: 2 },
+  "& > div + div": { borderLeft: qs.tile.border, pl: 2 },
+} as const;
 export const Fact = ({ label, value }: { label: string; value: string }) => (
   <div>
     <b style={{ display: "block" }}>{label}</b>
@@ -225,7 +236,19 @@ export function KpiTile({
   cols = 12,
   aboutMin = 48,
   extra,
+  to,
+  toLabel,
+  valueTip,
+  emphasis,
 }: {
+  /** Version 18: the number opens the Care Gaps list already filtered to these gaps (number, then people, then action). */
+  to?: string;
+  /** Version 18: the words of the link under the number. Default "Show these gaps in Care Gaps". */
+  toLabel?: string;
+  /** Version 18: a number that cannot be opened (it counts gaps, not people) stays plain text and says why in a tooltip. */
+  valueTip?: string;
+  /** Version 18: the first number of the row, larger (the measure rate). */
+  emphasis?: boolean;
   /** Version 15: lines under the big number (GSD: why the open gaps are open). */
   extra?: ReactNode;
   group: Group;
@@ -248,7 +271,16 @@ export function KpiTile({
   // Version 15 (Sam): Better / Worse arrow, number and word are bold, with a bigger arrow, in the same light green and red as the left border
   // of the tile, as Sam suggested. The light green is only 2 to 1 on white: to confirm with Sam.
   const v15 = getVersion() >= 15;
-  const ink = v15
+  // Version 18: "Better" and "Worse" use the design system's main green and red (5.1 to 1 and 5.0 to 1 on white; the light green was 2 to 1).
+  const v18 = getVersion() >= 18;
+  const aboutShort = v18 ? about.split(/(?<=\.)\s/)[0] : about;
+  const ink = v18
+    ? tone === "good"
+      ? tokens.status.success.main
+      : tone === "bad"
+        ? tokens.status.danger.main
+        : qs.color.secondaryForeground
+    : v15
     ? tone === "good"
       ? closedColor()
       : tone === "bad"
@@ -260,9 +292,32 @@ export function KpiTile({
   return (
     <QsTile cols={cols} bare>
       <Box aria-hidden="true" sx={{ position: "absolute", left: 0, top: 12, bottom: 12, width: 5, background: g.color, borderRadius: "0 3px 3px 0" }} />
-      <Typography sx={{ fontSize: qs.type.visualTitle.size, fontWeight: 700 }}>{title}</Typography>
-      <Typography sx={{ fontSize: qs.type.subtitle.size, color: qs.color.mutedText, lineHeight: 1.3, minHeight: aboutMin, whiteSpace: "pre-line" }}>{about}</Typography>
-      <Typography sx={{ fontSize: qs.type.kpi.size, fontWeight: qs.type.kpi.weight, lineHeight: 1.25, mt: 0.5, color: g.text }}>{value}</Typography>
+      <Typography sx={{ fontSize: qs.type.visualTitle.size, fontWeight: 700, display: "flex", alignItems: "center", gap: 0.5 }}>
+        {title}
+        {v18 && <InfoTip label={`About ${title}`}>{`${about}\n${footer}`}</InfoTip>}
+      </Typography>
+      {!v18 && <Typography sx={{ fontSize: qs.type.subtitle.size, color: qs.color.mutedText, lineHeight: 1.3, minHeight: aboutMin, whiteSpace: "pre-line" }}>{aboutShort}</Typography>}
+      <Box sx={v18 ? { display: "flex", alignItems: "baseline", columnGap: 1.5, flexWrap: "wrap" } : undefined}>
+      <Typography sx={{ fontSize: emphasis ? qs.type.kpi.size * 1.4 : qs.type.kpi.size, fontWeight: emphasis ? 700 : qs.type.kpi.weight, lineHeight: 1.25, mt: 0.5, color: g.text }}>
+        {to ? (
+          <RouterLink to={to} style={{ color: "inherit", textDecoration: "underline" }} aria-label={`${title}: ${value}. ${toLabel ?? "Show these gaps in Care Gaps"}`}>
+            {value}
+          </RouterLink>
+        ) : valueTip ? (
+          <span title={valueTip} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            {value}
+            <InfoTip label={`About ${title}`}>{valueTip}</InfoTip>
+          </span>
+        ) : (
+          value
+        )}
+      </Typography>
+      {to && (
+        <RouterLink to={to} style={{ color: qs.color.accent, fontSize: 13, fontWeight: 600 }}>
+          {toLabel ?? "Show these gaps in Care Gaps"} ›
+        </RouterLink>
+      )}
+      </Box>
       {extra}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.75, flexWrap: "wrap" }}>
         <Typography sx={{ fontSize: qs.type.body.size, color: qs.color.secondaryForeground }}>Prior Month: {prior}</Typography>
@@ -281,7 +336,7 @@ export function KpiTile({
           </Typography>
         )}
       </Box>
-      <Typography sx={{ fontSize: qs.type.small.size, color: qs.color.mutedText, lineHeight: 1.3, mt: 0.75 }}>{footer}</Typography>
+      {!v18 && <Typography sx={{ fontSize: qs.type.small.size, color: qs.color.mutedText, lineHeight: 1.3, mt: 0.75 }}>{footer}</Typography>}
     </QsTile>
   );
 }
