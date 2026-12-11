@@ -318,7 +318,8 @@ export const V3_LEFT: Record<MeasureCode, string[]> = {
   get "CCS-E"() {
     return [
     `If aged ${getVersion() >= 15 ? 21 : 24}–64, cervical cytology 2 years prior or during the measurement period.`,
-    "OR if aged 30–64, cervical high-risk human papillomavirus (hrHPV) testing 4 years prior to the measurement period.",
+    // Version 18: the hrHPV test counts in the measurement period too, as the other look-back rules say (to check against the CCS measure specification).
+    `OR if aged 30–64, cervical high-risk human papillomavirus (hrHPV) testing 4 years prior to${getVersion() >= 18 ? " or during" : ""} the measurement period.`,
     ];
   },
   "COL-E": [

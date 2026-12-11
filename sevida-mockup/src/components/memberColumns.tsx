@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { clinicOf, countyOfMember, countyOptions, displayName, pcmPerson, stateNameOf, stateOptions } from "../v16Data";
+import { COUNTIES_BY_STATE, US_STATES } from "../usPlaces";
 import type { ReactNode } from "react";
 import { Stack, Typography } from "@mui/material";
 import { StatusChip, Term } from "sevida-ui";
@@ -19,7 +20,7 @@ import {
   useGaps,
 } from "../careGaps";
 import type { GapView } from "../careGaps";
-import { encRows } from "../v8Records";
+import { encRows, medRows } from "../v8Records";
 import {
   CURRENT_YEAR,
   DEMO_NOW,
@@ -128,6 +129,32 @@ export const diagnosesOfYear = (m: Member, year: number) =>
 const diagnosisValues = sortedSet(
   YEARS.flatMap((y) => members.flatMap((m) => diagnosesOfYear(m, y))),
 );
+/** Version 17 (Madigan POC, FR-406 / FR-407): the medications a member has on the Medications tab in a year, one name each. */
+export const medicationsOfYear = (m: Member, year: number) =>
+  sortedSet(medRows(memberForYear(m, year)).map((r) => r.name));
+const medicationValues = sortedSet(
+  YEARS.flatMap((y) => members.flatMap((m) => medicationsOfYear(m, y))),
+);
+/** Version 17 (Members Page filters story): the ages each measure covers, as the story lists them (age on 31 December of the measurement year). */
+const MEASURE_AGE_RANGES = [
+  { label: "BCS-E: ages 40-74", min: 40, max: 74 },
+  { label: "CCS-E: ages 21-64", min: 21, max: 64 },
+  { label: "COL-E: ages 45-75", min: 45, max: 75 },
+  { label: "GSD: ages 18-75", min: 18, max: 75 },
+  { label: "WCV: ages 3-21", min: 3, max: 21 },
+];
+/** Version 17: every county of every state, labelled with its state ("Cook County, Illinois"), for the County filter when no State is chosen. */
+const ALL_COUNTY_OPTIONS = US_STATES.flatMap((st) =>
+  (COUNTIES_BY_STATE[st] ?? []).map((c) => ({ value: `${c}, ${st}`, label: `${c}, ${st}` })),
+).sort((a, b) => a.label.localeCompare(b.label));
+/** Version 17: the Gap Name filter reads as in the Members Page filters story. */
+export const GAP_NAME_OPTIONS_V17 = [
+  { value: "BCS-E", label: "BCS-E - Breast Cancer Screening" },
+  { value: "CCS-E", label: "CCS-E - Cervical Cancer Screening" },
+  { value: "COL-E", label: "COL-E - Colorectal Cancer Screening" },
+  { value: "GSD", label: "GSD - Glycemic Status Assessment for Patients With Diabetes" },
+  { value: "WCV", label: "WCV - Child and Adolescent Well-Care Visits" },
+];
 const resultValues = sortedSet(
   measures.flatMap((x) =>
     (["Met", "Gap", "Review", "Excluded"] as const).map(
@@ -1508,6 +1535,7 @@ export function useMemberTableColumns(
           filter: {
             type: "multiselect",
             ordered: true,
+            pickOneFromAll: version >= 18,
             options: opt(["Open", "Closed"]),
           },
         },
@@ -1566,15 +1594,63 @@ export function useMemberTableColumns(
       const by = (k: string) => base.find((c) => c.key === k)!;
       const allBy = (k: string) => all.find((c) => c.key === k)!;
       const dueDate = new Date(CURRENT_YEAR, 11, 31);
+      // Version 17 (Madigan POC, Member List story): a member's row also lists the gaps of earlier measurement years (BCS (2025)), open or closed.
+      // Only the member's current-year row exists in the list, so these come from the results of the earlier year. Empty before Version 17.
+      const pastGaps = (m: MemberRow, state: "Gap" | "Met"): { code: MeasureCode; year: number }[] =>
+        getVersion() >= 17 && !isPast(m)
+          ? YEARS.filter((y) => y !== CURRENT_YEAR).flatMap((y) =>
+              measures.filter((x) => rawResultsFor(m, y)[x.code].state === state).map((x) => ({ code: x.code, year: y })),
+            )
+          : [];
+      const pastLine = (g: { code: MeasureCode; year: number }) => `${V3_GAP_LABEL[g.code]} (${g.year})`;
+      // Version 18 (Research Version): "open" means open in the current measurement year, the same number as Analytics and the Care Gaps list.
+      // A gap of an earlier year was not met when that year ended: it is listed as "Not met" and is not counted as open.
+      const pastOpen = (m: MemberRow) => (getVersion() >= 18 ? [] : pastGaps(m, "Gap"));
+      const openTotal = (m: MemberRow) => openOf(m).length + pastOpen(m).length;
+      /** Version 17: every gap of the member, any year, with its status: the pairs the Gap Name, Gap Status and Measurement Year filters work on. */
+      const gapItems = (m: MemberRow): { code: MeasureCode; status: string; year: number }[] => [
+        ...gapsOf(m).map((g) => ({ code: g.def.code, status: g.status as string, year: CURRENT_YEAR })),
+        // Version 18: a measure the run found met is a closed gap too (Analytics counts it), so "Closed" here is the same number as the Analytics tile.
+        ...(getVersion() >= 18 && !isPast(m)
+          ? measures
+              .filter((x) => rawResultsFor(m, CURRENT_YEAR)[x.code].state === "Met")
+              .map((x) => ({ code: x.code, status: "Closed", year: CURRENT_YEAR }))
+          : []),
+        ...pastGaps(m, "Gap").map((g) => ({ code: g.code, status: getVersion() >= 18 ? "Not met" : "Open", year: g.year })),
+        ...pastGaps(m, "Met").map((g) => ({ code: g.code, status: "Closed", year: g.year })),
+      ];
+      /** The gaps that satisfy the other gap filters (name, status, year). `skip` leaves one of them out, so a filter does not look at itself. */
+      const gapsFor = (m: MemberRow, f: Record<string, unknown>, skip?: "gaps" | "gapStatus" | "measurementYear") => {
+        const names = skip === "gaps" ? [] : ((f.gaps as string[] | undefined) ?? []);
+        const st = skip === "gapStatus" ? [] : ((f.gapStatus as string[] | undefined) ?? []);
+        const ys = skip === "measurementYear" ? [] : ((f.measurementYear as string[] | undefined) ?? []);
+        return gapItems(m).filter(
+          (g) =>
+            (names.length === 0 || names.includes(g.code)) &&
+            (st.length === 0 || st.includes(g.status)) &&
+            (ys.length === 0 || ys.includes(String(g.year))),
+        );
+      };
+      /** Version 17: the filter settings every Members list filter shares. */
+      const f17 = (x: Partial<Column<MemberRow>>): Partial<Column<MemberRow>> => (getVersion() >= 17 ? x : {});
+      /** The open gap due first, across every measurement year: a gap of an earlier year was due on 31 December of that year. */
+      const earliestGap = (m: MemberRow): { code: MeasureCode; due: Date } | null => {
+        const all = [
+          ...openOf(m).map((g) => ({ code: g.def.code, due: getVersion() >= 16 ? gapDueOf(g.id) : dueDate })),
+          ...pastOpen(m).map((g) => ({ code: g.code, due: new Date(g.year, 11, 31) })),
+        ];
+        return all.length ? all.reduce((a, b) => (b.due.getTime() < a.due.getTime() ? b : a)) : null;
+      };
       // Version 16: every open gap has its own due date, so the earliest one is the soonest of them.
       const earliestDue = (m: MemberRow) => {
+        if (getVersion() >= 17) return earliestGap(m)?.due ?? null;
         const open = openOf(m);
         if (!open.length) return null;
         return getVersion() >= 16 ? new Date(Math.min(...open.map((g) => gapDueOf(g.id).getTime()))) : dueDate;
       };
       const sexOf = (m: MemberRow) => {
         const g = genderV3(m);
-        return g === "Other" ? "Unknown" : g;
+        return g === "Other" && getVersion() < 17 ? "Unknown" : g;
       };
       const pcm = (m: MemberRow) => {
         const p = pcmPerson(m);
@@ -1659,7 +1735,7 @@ export function useMemberTableColumns(
           group: "Identifiers",
         },
         // ---- Demographics
-        { ...by("dob"), defaultHidden: false, help: undefined, group: "Demographics" },
+        { ...by("dob"), defaultHidden: false, help: undefined, group: "Demographics", ...f17({ filterGroup: "Demographics", filterOrder: 1, filter: { type: "dateRange", labelled: true } }) },
         // Version 16: an exported file reads "51 years 8 months", the same as the table (not a day count), and the full name with the middle initial.
         { ...by("age"), help: undefined, group: "Demographics", ...(getVersion() >= 16 ? { exportValue: (m: MemberRow) => ageLabel(m.dob) } : {}) },
         {
@@ -1683,6 +1759,7 @@ export function useMemberTableColumns(
           hideBelow: "lg",
           group: "Demographics",
           filter: { type: "select", ordered: true, options: opt(["Male", "Female", "Unknown"]) },
+          ...f17({ filterGroup: "Demographics", filterOrder: 5, filter: { type: "select", ordered: true, options: opt(["Male", "Female", "Unknown", "Other"]) } }),
         },
         {
           key: "military",
@@ -1696,11 +1773,29 @@ export function useMemberTableColumns(
           hideBelow: "lg",
           group: "Demographics",
           filter: { type: "select", ordered: true, options: opt(militaryOptions()) },
+          ...f17({ filterGroup: "Demographics", filterOrder: 6 }),
         },
-        { ...by("race"), defaultHidden: true, help: undefined, group: "Demographics" },
-        { ...by("ethnicity"), defaultHidden: true, help: undefined, group: "Demographics" },
-        { ...allBy("state"), filterOrder: 14, header: "State", help: getVersion() >= 16 ? "Member's state of residence" : "The state the member lives in, from the member file.", group: "Demographics", defaultHidden: true },
-        { ...allBy("county"), filterOrder: 15, header: "County", help: getVersion() >= 16 ? "Member's county of residence" : "The county the member lives in. Madigan does not send this yet.", group: "Demographics", defaultHidden: true },
+        { ...by("race"), defaultHidden: true, help: undefined, group: "Demographics", ...f17({ filterGroup: "Demographics", filterOrder: 7 }) },
+        { ...by("ethnicity"), defaultHidden: true, help: undefined, group: "Demographics", ...f17({ filterGroup: "Demographics", filterOrder: 8 }) },
+        { ...allBy("state"), filterOrder: 14, header: "State", help: getVersion() >= 16 ? "Member's state of residence" : "The state the member lives in, from the member file.", group: "Demographics", defaultHidden: true, ...f17({ filterGroup: "Demographics", filterOrder: 9, filter: { type: "select", options: opt(US_STATES) } }) },
+        { ...allBy("county"), filterOrder: 15, header: "County", help: getVersion() >= 16 ? "Member's county of residence" : "The county the member lives in. Madigan does not send this yet.", group: "Demographics", defaultHidden: true,
+          // Version 17: with a State chosen only that State's counties are listed, and a new State starts the County again.
+          ...f17({
+            filterGroup: "Demographics",
+            filterOrder: 10,
+            filterAccessor: (m: MemberRow) => `${countyOfMember(m)}, ${stateNameOf(m)}`,
+            filter: {
+              type: "select",
+              ordered: true,
+              options: [],
+              dependsOn: "state",
+              optionsFor: (f) => {
+                const st = typeof f.state === "string" ? f.state : "";
+                return st ? (COUNTIES_BY_STATE[st] ?? []).map((c) => ({ value: `${c}, ${st}`, label: c })) : ALL_COUNTY_OPTIONS;
+              },
+            },
+          }),
+        },
         // ---- Care Team & Engagement
         {
           key: "pcm",
@@ -1740,11 +1835,21 @@ export function useMemberTableColumns(
         {
           ...by("openCount"),
           help: "Number of measures whose criteria have not been met for the member",
+          // Version 17: the count includes the open gaps of earlier measurement years. The filter is "At Least" and "At Most" and follows the Measurement Year filter.
+          ...(getVersion() >= 17 ? { accessor: openTotal } : {}),
+          ...f17({
+            filterGroup: "Care Gaps",
+            filterOrder: 1,
+            filterLabel: "# Open Gaps",
+            filterAccessor: (m: MemberRow, f) =>
+              gapsFor(m, f, "gaps").filter((g) => g.status === "Open").length,
+            filter: { type: "numberRange", labels: { from: "At Least", to: "At Most" } },
+          }),
           // Version 16 (LPP-16069): the number opens the member's Care Gaps tab.
           render:
             getVersion() >= 16
               ? (m: MemberRow) => {
-                  const n = openOf(m).length;
+                  const n = openTotal(m);
                   return n > 0 ? <TableLink to={`/members/${m.id}`}>{n}</TableLink> : n;
                 }
               : undefined,
@@ -1752,12 +1857,20 @@ export function useMemberTableColumns(
         {
           ...by("gaps"),
           header: "Open Gaps",
-          filterLabel: "Open Gap Name",
+          filterLabel: getVersion() >= 17 ? "Gap Name" : "Open Gap Name",
           help: "The HEDIS care gap and Measurement Year",
           // Version 12 (Application Tables): the default table has no gap name or due date column; they stay in the Columns panel.
           defaultHidden: getVersion() >= 12,
           // Version 16 (LPP-16069): the Care Gaps group has # Open Gaps, Open Gap (Measurement Year) and Closed Gap (Measurement Year); this column stays only as the Open Gap Name filter.
           ...(getVersion() >= 16 ? { filterOnly: true, group: undefined } : {}),
+          // Version 17: the name filter also finds the gaps of earlier measurement years (open ones as Open, closed ones as Closed).
+          ...f17({
+            filterGroup: "Care Gaps",
+            filterOrder: 2,
+            filterPinned: false,
+            filterAccessor: (m: MemberRow, f) => gapsFor(m, f, "gaps").map((g) => g.code),
+            filter: { type: "multiselect", ordered: true, options: GAP_NAME_OPTIONS_V17 },
+          }),
         },
         {
           key: "openGapMY",
@@ -1766,11 +1879,11 @@ export function useMemberTableColumns(
           group: "Care Gaps",
           defaultHidden: true,
           accessor: (m) => {
-            const a = openOf(m).map(gapLine);
+            const a = [...openOf(m).map(gapLine), ...pastOpen(m).map(pastLine)];
             return a.length ? a : null;
           },
           render: (m) => {
-            const a = openOf(m).map(gapLine);
+            const a = [...openOf(m).map(gapLine), ...pastOpen(m).map(pastLine)];
             return a.length ? lines(a) : "None";
           },
           searchable: false,
@@ -1784,16 +1897,19 @@ export function useMemberTableColumns(
           group: "Care Gaps",
           defaultHidden: true,
           accessor: (m) => {
-            const a = gapsOf(m).filter((g) => g.status === "Closed").map(gapLine);
+            const a = [...gapsOf(m).filter((g) => g.status === "Closed").map(gapLine), ...pastGaps(m, "Met").map(pastLine)];
             return a.length ? a : null;
           },
           render: (m) => {
-            const a = gapsOf(m).filter((g) => g.status === "Closed").map(gapLine);
+            const a = [...gapsOf(m).filter((g) => g.status === "Closed").map(gapLine), ...pastGaps(m, "Met").map(pastLine)];
             return a.length ? lines(a) : "None";
           },
-          filterAccessor: (m) =>
-            gapsOf(m).filter((g) => g.status === "Closed").map((g) => g.def.code),
+          filterAccessor: (m) => [
+            ...gapsOf(m).filter((g) => g.status === "Closed").map((g) => g.def.code),
+            ...pastGaps(m, "Met").map((g) => g.code),
+          ],
           filter: { type: "multiselect", options: v3GapOptions },
+          ...f17({ filter: undefined }),
           searchable: false,
         },
         // Version 16 (SevidaLite count ticket): the closed count, one per measure, the same rule as the Closed Gap Name filter.
@@ -1804,15 +1920,22 @@ export function useMemberTableColumns(
                 filterOrder: 2.6,
                 header: "# Closed Gaps",
                 filterLabel: "# Closed Gaps",
-                help: "Number of measures whose criteria have been met for the member",
+                help: getVersion() >= 17 ? undefined : "Number of measures whose criteria have been met for the member",
                 group: "Care Gaps",
                 defaultHidden: true,
-                accessor: (m: MemberRow) => (isPast(m) ? 0 : new Set(gapsOf(m).filter((g) => g.status === "Closed").map((g) => g.def.code)).size),
+                accessor: (m: MemberRow) =>
+                  isPast(m)
+                    ? 0
+                    : new Set(gapsOf(m).filter((g) => g.status === "Closed").map((g) => g.def.code)).size +
+                      pastGaps(m, "Met").length +
+                      // Version 18: the measures the run found met count as closed gaps too.
+                      (getVersion() >= 18 ? measures.filter((x) => rawResultsFor(m, CURRENT_YEAR)[x.code].state === "Met").length : 0),
                 sortable: true,
                 align: "right" as const,
                 nowrap: true,
                 filter: { type: "numberCompare" as const, keepOperator: version >= 16 },
-              },
+                ...f17({ filter: undefined }),
+              } as Column<MemberRow>,
             ]
           : []),
         {
@@ -1828,19 +1951,28 @@ export function useMemberTableColumns(
           nowrap: true,
           searchable: false,
           filter: { type: "dateRange" },
+          ...f17({ filter: undefined }),
         },
         {
           key: "recommendedAction",
           header: "Recommended Action",
-          help: "Recommendation on next steps to close the earliest gap due.",
+          help: getVersion() >= 17 ? "Recommendation on next steps to close the earliest Gap Due." : "Recommendation on next steps to close the earliest gap due.",
           group: "Care Gaps",
           defaultHidden: true,
           width: 300,
           accessor: (m) => {
+            if (getVersion() >= 17) {
+              const e = earliestGap(m);
+              return e ? RECOMMENDED_SENTENCE(e.code, CURRENT_YEAR) : null;
+            }
             const g = openOf(m)[0];
             return g ? RECOMMENDED_SENTENCE(g.def.code, CURRENT_YEAR) : null;
           },
           render: (m) => {
+            if (getVersion() >= 17) {
+              const e = earliestGap(m);
+              return e ? RECOMMENDED_SENTENCE(e.code, CURRENT_YEAR) : "–";
+            }
             const g = openOf(m)[0];
             return g ? RECOMMENDED_SENTENCE(g.def.code, CURRENT_YEAR) : "–";
           },
@@ -1852,7 +1984,7 @@ export function useMemberTableColumns(
               {
                 key: "createdOn",
                 header: "Created On",
-                help: "Date the member record was created.",
+                help: getVersion() >= 17 ? undefined : "Date the member record was created.",
                 group: "Records",
                 defaultHidden: true,
                 sortable: true,
@@ -1864,7 +1996,7 @@ export function useMemberTableColumns(
               {
                 key: "createdBy",
                 header: "Created By",
-                help: "Who or what created the member record.",
+                help: getVersion() >= 17 ? undefined : "Who or what created the member record.",
                 group: "Records",
                 defaultHidden: true,
                 sortable: true,
@@ -1874,7 +2006,7 @@ export function useMemberTableColumns(
               {
                 key: "lastUpdated",
                 header: "Last Updated",
-                help: "Date the member record last changed.",
+                help: getVersion() >= 17 ? undefined : "Date the member record last changed.",
                 group: "Records",
                 defaultHidden: true,
                 sortable: true,
@@ -1885,11 +2017,163 @@ export function useMemberTableColumns(
               } as Column<MemberRow>,
             ]
           : []),
+        // ---- Clinical (Version 17, Madigan POC FR-406 / FR-407): filters in the Filters panel only. They are not columns, so the Columns panel keeps its five groups.
+        ...(getVersion() >= 17
+          ? [
+              {
+                key: "diagnosis",
+                filterOrder: 1,
+                filterGroup: "Clinical",
+                filterOnly: true,
+                header: "Diagnosis",
+                help: "Diagnoses on file for the member in the measurement year, from claims and the EHR problem list (code and name). Pick one or more to find members who have any of them.",
+                defaultHidden: true,
+                accessor: (m: MemberRow) => diagnosesOfYear(m, yearOf(m)),
+                render: (m: MemberRow) => {
+                  const d = diagnosesOfYear(m, yearOf(m));
+                  return d.length === 0 ? "–" : lines(d);
+                },
+                filter: { type: "multiselect" as const, options: opt(diagnosisValues) },
+              } as Column<MemberRow>,
+              {
+                key: "medication",
+                filterOrder: 2,
+                filterGroup: "Clinical",
+                filterOnly: true,
+                header: "Medication",
+                help: "Medications on file for the member in the measurement year, from pharmacy claims. Pick one or more to find members who have any of them.",
+                defaultHidden: true,
+                accessor: (m: MemberRow) => medicationsOfYear(m, yearOf(m)),
+                render: (m: MemberRow) => {
+                  const d = medicationsOfYear(m, yearOf(m));
+                  return d.length === 0 ? "–" : lines(d);
+                },
+                filter: { type: "multiselect" as const, options: opt(medicationValues) },
+              } as Column<MemberRow>,
+              {
+                key: "a1c",
+                filterOrder: 3,
+                filterGroup: "Clinical",
+                filterOnly: true,
+                header: "Latest HbA1c",
+                filterLabel: "Latest HbA1c band",
+                help: "Most recent final HbA1c result of the year. Above 9% is poor control. No result means no final test, or a lab that sent no value.",
+                defaultHidden: true,
+                accessor: (m: MemberRow) => latestA1c(m, yearOf(m))?.value ?? null,
+                render: (m: MemberRow) => {
+                  const t = latestA1c(m, yearOf(m));
+                  return t && t.value !== undefined ? `${t.value}%` : "–";
+                },
+                sortable: true,
+                align: "right" as const,
+                nowrap: true,
+                filterAccessor: (m: MemberRow) => a1cBandOf(m, yearOf(m)),
+                filter: { type: "select" as const, ordered: true, options: opt(a1cBands) },
+              } as Column<MemberRow>,
+            ]
+          : []),
         // ---- filters with no column of their own
-        by("gapStatus"),
-        by("ageRange"),
-        by("ageMin"),
-        by("ageMax"),
+        // Version 17 (Search story): the search reads the name as it is shown ("Jane M Doe"), not only "Jane Doe".
+        ...(getVersion() >= 17
+          ? [{ key: "nameSearch", header: "Member Name", filterOnly: true, accessor: (m: MemberRow) => displayName(m) } as Column<MemberRow>]
+          : []),
+        ...(getVersion() >= 17
+          ? [
+              // ---- Version 17 (Members Page filters story): Age, Measurement Year, Gap Status and the two gap dates, filters only.
+              {
+                ...by("ageRange"),
+                filterGroup: "Demographics",
+                filterOrder: 2,
+                filterLabel: "Age",
+                // A member can be in the standard range and in several measure ranges at once: the filter finds any chosen one.
+                accessor: (m: MemberRow) => [
+                  ageRangeOf(m.dob),
+                  ...MEASURE_AGE_RANGES.filter((r) => {
+                    const a = ageAtYearEnd(m.dob, CURRENT_YEAR);
+                    return a >= r.min && a <= r.max;
+                  }).map((r) => r.label),
+                ],
+                filter: {
+                  type: "multiselect",
+                  ordered: true,
+                  allLabel: "All Age Ranges",
+                  options: opt([...AGE_RANGES.map((r) => r.label), ...MEASURE_AGE_RANGES.map((r) => r.label)]),
+                },
+              } as Column<MemberRow>,
+              { ...by("ageMin"), filterGroup: "Demographics", filterOrder: 3, filterLabel: "Minimum age" } as Column<MemberRow>,
+              { ...by("ageMax"), filterGroup: "Demographics", filterOrder: 4, filterLabel: "Maximum age (optional)" } as Column<MemberRow>,
+              {
+                key: "measurementYear",
+                header: "Measurement Year",
+                filterOnly: true,
+                searchable: false,
+                filterGroup: "Care Gaps",
+                filterOrder: 3,
+                accessor: (m: MemberRow) => gapItems(m).map((g) => String(g.year)),
+                filterAccessor: (m: MemberRow, f) => gapsFor(m, f, "measurementYear").map((g) => String(g.year)),
+                filter: { type: "multiselect", ordered: true, options: opt(["2025", "2026"]) },
+              } as Column<MemberRow>,
+              {
+                ...by("gapStatus"),
+                filterGroup: "Care Gaps",
+                filterOrder: 4,
+                filterPinned: false,
+                accessor: (m: MemberRow) => gapItems(m).map((g) => g.status),
+                filterAccessor: (m: MemberRow, f) => gapsFor(m, f, "gapStatus").map((g) => g.status),
+              } as Column<MemberRow>,
+              {
+                key: "gapIdentified",
+                header: "Gap Identified Date",
+                filterOnly: true,
+                searchable: false,
+                filterGroup: "Care Gaps",
+                filterOrder: 5,
+                // The earliest date a matching open gap was identified. Gaps of earlier measurement years have no such date in the sample data.
+                accessor: (m: MemberRow) =>
+                  openOf(m)
+                    .map((g) => g.identified)
+                    .sort((a, b) => a.getTime() - b.getTime())[0] ?? null,
+                filterAccessor: (m: MemberRow, f) => {
+                  const keep = gapsFor(m, f, "measurementYear").filter((g) => g.year === CURRENT_YEAR && g.status === "Open").map((g) => g.code);
+                  const ys = (f.measurementYear as string[] | undefined) ?? [];
+                  if (ys.length > 0 && !ys.includes(String(CURRENT_YEAR))) return null;
+                  return (
+                    openOf(m)
+                      .filter((g) => keep.includes(g.def.code))
+                      .map((g) => g.identified)
+                      .sort((a, b) => a.getTime() - b.getTime())[0] ?? null
+                  );
+                },
+                filter: { type: "dateRange", labelled: true },
+              } as Column<MemberRow>,
+              {
+                key: "gapClosedDate",
+                header: "Gap Closed Date",
+                filterOnly: true,
+                searchable: false,
+                filterGroup: "Care Gaps",
+                filterOrder: 6,
+                // The latest date a matching closed gap was closed. Gaps of earlier measurement years have no such date in the sample data.
+                accessor: (m: MemberRow) =>
+                  gapsOf(m)
+                    .filter((g) => g.status === "Closed" && g.work.closed)
+                    .map((g) => new Date(g.work.closed!.on))
+                    .sort((a, b) => b.getTime() - a.getTime())[0] ?? null,
+                filterAccessor: (m: MemberRow, f) => {
+                  const ys = (f.measurementYear as string[] | undefined) ?? [];
+                  if (ys.length > 0 && !ys.includes(String(CURRENT_YEAR))) return null;
+                  const keep = gapsFor(m, f, "measurementYear").filter((g) => g.year === CURRENT_YEAR && g.status === "Closed").map((g) => g.code);
+                  return (
+                    gapsOf(m)
+                      .filter((g) => g.status === "Closed" && g.work.closed && keep.includes(g.def.code))
+                      .map((g) => new Date(g.work.closed!.on))
+                      .sort((a, b) => b.getTime() - a.getTime())[0] ?? null
+                  );
+                },
+                filter: { type: "dateRange", labelled: true },
+              } as Column<MemberRow>,
+            ]
+          : [by("gapStatus"), by("ageRange"), by("ageMin"), by("ageMax")]),
       ];
     };
 
@@ -1901,12 +2185,12 @@ export function useMemberTableColumns(
         : version === 2
         ? versionTwo(all, { eligible: eligibleCol, found: foundMulti })
         : all;
-    // The search box looks at the member's name, Member ID and insurance number only. Without this a name such as "Paul" also found members whose care manager is Paul.
+    // The search box looks at the member's name, Member ID and insurance number only (Version 17 also reads the name as shown, with the middle initial). Without this a name such as "Paul" also found members whose care manager is Paul.
     return final.map((c) => ({
       ...c,
       searchable:
         version >= 3
-          ? c.key === "name" || c.key === "tricare"
+          ? c.key === "name" || c.key === "tricare" || (version >= 17 && c.key === "nameSearch")
           : c.key === "name" || c.key === "id" || c.key === "insurance",
     }));
   }, [openOfNow, gapsOfNow, only, withYear, version]);

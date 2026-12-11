@@ -33,11 +33,17 @@ function MultiSelectFilter({
   options,
   value,
   onChange,
+  allLabel = "All",
+  pickOneFromAll = false,
 }: {
   label: string;
   options: Option[];
   value: string[];
   onChange: (value: string[]) => void;
+  /** Opt-in: with "All" ticked, clicking one value picks only that value (before, it un-ticked it and kept the others). */
+  pickOneFromAll?: boolean;
+  /** The words for "no filter" (default "All"), for example "All Age Ranges". */
+  allLabel?: string;
 }) {
   const [cleared, setCleared] = useState(false);
   const all =
@@ -57,7 +63,7 @@ function MultiSelectFilter({
             if (cleared)
               return <span style={{ opacity: 0.6 }}>Pick one or more</span>;
             if (picked.length === 0 || picked.length === options.length)
-              return "All";
+              return allLabel;
             return (
               <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
                 {picked.map((x) => (
@@ -104,7 +110,7 @@ function MultiSelectFilter({
       >
         <Checkbox size="small" checked={all} sx={{ p: 0.5, mr: 1 }} />
         <ListItemText
-          primary="All"
+          primary={allLabel}
           slotProps={{ primary: { sx: { fontWeight: 700 } } }}
         />
       </MenuItem>
@@ -115,6 +121,11 @@ function MultiSelectFilter({
             key={o.value}
             value={o.value}
             onClick={() => {
+              if (pickOneFromAll && all) {
+                setCleared(false);
+                onChange([o.value]);
+                return;
+              }
               const current = all ? options.map((x) => x.value) : value;
               const next = checked
                 ? current.filter((x) => x !== o.value)
@@ -148,10 +159,13 @@ export function FilterFields<T>({
   columns,
   filters,
   onChange,
+  groups,
 }: {
   columns: Column<T>[];
   filters: FilterState;
   onChange: (key: string, value: FilterValue | undefined) => void;
+  /** Headings to group the filters under, in this order (a filter names its heading with `filterGroup`). Filters with no heading come first. */
+  groups?: string[];
 }) {
   // An operator picked before its number is typed has no value to live in yet (a filter with no number is no filter), so it waits here.
   const [pendingOps, setPendingOps] = useState<Record<string, string>>({});
@@ -178,9 +192,10 @@ export function FilterFields<T>({
       </Typography>
     );
   }
-  return (
-    <Stack spacing={2}>
-      {filterable.map((c) => {
+  /** The options of a select: a list that follows another filter (County follows State) or the fixed list. */
+  const optionsOf = (f: { options: Option[]; optionsFor?: (x: FilterState) => Option[] }) =>
+    f.optionsFor ? f.optionsFor(filters) : f.options;
+  const renderField = (c: Column<T>) => {
         const f = c.filter!;
         const label = c.filterLabel ?? c.header;
         const value = filters[c.key];
@@ -202,18 +217,18 @@ export function FilterFields<T>({
                 key={c.key}
                 label={label}
                 size="small"
-                placeholder="All"
+                placeholder={f.allLabel ?? "All"}
                 value={
                   (value as string) ??
-                  (f.required ? (f.options[0]?.value ?? "") : "")
+                  (f.required ? (optionsOf(f)[0]?.value ?? "") : "")
                 }
                 onChange={(v) => onChange(c.key, v)}
                 options={
                   f.required
-                    ? f.options
+                    ? optionsOf(f)
                     : [
-                        { value: "", label: "All" },
-                        ...sortOptions(f.options, f.ordered),
+                        { value: "", label: f.allLabel ?? "All" },
+                        ...sortOptions(optionsOf(f), f.ordered),
                       ]
                 }
               />
@@ -226,6 +241,8 @@ export function FilterFields<T>({
                 options={sortOptions(f.options, f.ordered)}
                 value={(value as string[]) ?? []}
                 onChange={(v) => onChange(c.key, v)}
+                allLabel={f.allLabel}
+                pickOneFromAll={f.pickOneFromAll}
               />
             );
           case "dateRange": {
@@ -284,6 +301,12 @@ export function FilterFields<T>({
                         />
                       );
                     })}
+                  </Stack>
+                )}
+                {f.labelled && (
+                  <Stack direction="row" spacing={1} sx={{ mb: 0.5 }}>
+                    <Typography sx={{ flex: 1, fontSize: ".75rem", color: "ink.500" }}>From</Typography>
+                    <Typography sx={{ flex: 1, fontSize: ".75rem", color: "ink.500" }}>To (optional)</Typography>
                   </Stack>
                 )}
                 <Stack direction="row" spacing={1}>
@@ -455,9 +478,9 @@ export function FilterFields<T>({
                   <TextField
                     type="number"
                     size="small"
-                    placeholder="From"
+                    placeholder={f.labels?.from ?? "From"}
                     slotProps={{
-                      htmlInput: { "aria-label": `${label} from`, min: 0 },
+                      htmlInput: { "aria-label": `${label} ${f.labels?.from ?? "from"}`, min: 0 },
                     }}
                     value={range.from ?? ""}
                     onChange={(e) =>
@@ -467,9 +490,9 @@ export function FilterFields<T>({
                   <TextField
                     type="number"
                     size="small"
-                    placeholder="To"
+                    placeholder={f.labels?.to ?? "To"}
                     slotProps={{
-                      htmlInput: { "aria-label": `${label} to`, min: 0 },
+                      htmlInput: { "aria-label": `${label} ${f.labels?.to ?? "to"}`, min: 0 },
                     }}
                     value={range.to ?? ""}
                     onChange={(e) =>
@@ -481,6 +504,35 @@ export function FilterFields<T>({
             );
           }
         }
+  };
+  const grouped = !!groups && filterable.some((c) => c.filterGroup);
+  if (!grouped) return <Stack spacing={2}>{filterable.map(renderField)}</Stack>;
+  const names = [...(groups ?? [])];
+  const loose = filterable.filter((c) => !c.filterGroup || !names.includes(c.filterGroup));
+  return (
+    <Stack spacing={2.5}>
+      {loose.length > 0 && <Stack spacing={2}>{loose.map(renderField)}</Stack>}
+      {names.map((g) => {
+        const inGroup = filterable.filter((c) => c.filterGroup === g);
+        return inGroup.length === 0 ? null : (
+          <Stack key={g} spacing={2} role="group" aria-label={g}>
+            <Typography
+              sx={{
+                fontSize: ".75rem",
+                fontWeight: 700,
+                letterSpacing: ".04em",
+                textTransform: "uppercase",
+                color: "ink.500",
+                borderBottom: 1,
+                borderColor: "divider",
+                pb: 0.5,
+              }}
+            >
+              {g}
+            </Typography>
+            {inGroup.map(renderField)}
+          </Stack>
+        );
       })}
     </Stack>
   );

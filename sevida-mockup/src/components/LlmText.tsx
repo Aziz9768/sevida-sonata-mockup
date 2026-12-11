@@ -13,6 +13,7 @@ export function LlmText({
   lines = 2,
   inlineMore,
   moreTo,
+  wrap,
 }: {
   text: string;
   lines?: number;
@@ -20,6 +21,8 @@ export function LlmText({
   inlineMore?: boolean;
   /** With `inlineMore`: "…see more" goes to this address instead of opening the text in place. */
   moreTo?: string;
+  /** Version 18: show the whole text and let it wrap, with no "…see more". */
+  wrap?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
@@ -34,6 +37,14 @@ export function LlmText({
     ro.observe(el);
     return () => ro.disconnect();
   }, [text, open]);
+
+  if (wrap) {
+    return (
+      <Box component="span" sx={{ display: "block", whiteSpace: "normal", overflowWrap: "anywhere" }}>
+        {text}
+      </Box>
+    );
+  }
 
   if (inlineMore) {
     return (

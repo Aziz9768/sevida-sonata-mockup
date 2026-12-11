@@ -208,7 +208,9 @@ export function HedisInputsTab() {
       <QsSheet>
         <QsTile cols={36} title="Member Details">
           <Typography sx={{ fontSize: qs.type.small.size, color: qs.color.mutedText, mb: 1 }}>
-            Sample data: every row and value is made up to show the layout of Srikanth's HEDIS Inputs dashboard. {shown.length.toLocaleString("en-US")} rows.
+            {getVersion() >= 18
+              ? `Sample data: every row and value is made up. ${shown.length.toLocaleString("en-US")} rows.`
+              : `Sample data: every row and value is made up to show the layout of Srikanth's HEDIS Inputs dashboard. ${shown.length.toLocaleString("en-US")} rows.`}
           </Typography>
           <QsTable label="Member Details" exportFile="hedis-inputs-member-details" cols={cols} rows={shown} rowKey={(r) => `${r.memberId}-${r.dos}-${r.code}-${r.valueSet}`} maxHeight={560} defaultSort={{ key: "dos", dir: "desc" }} />
         </QsTile>
@@ -289,7 +291,9 @@ export function DcsTab() {
       <QsSheet>
         <QsTile cols={36} title="Client HEDIS DCS Artefacts">
           <Typography sx={{ fontSize: qs.type.small.size, color: qs.color.mutedText, mb: 1 }}>
-            Sample data: every row and value is made up to show the layout of Srikanth's DCS Validations dashboard. {shown.length.toLocaleString("en-US")} rows. Patient, EOB Id and Is Valid are the last three columns so the filters above have something to filter.
+            {getVersion() >= 18
+              ? `Sample data: every row and value is made up. ${shown.length.toLocaleString("en-US")} rows.`
+              : `Sample data: every row and value is made up to show the layout of Srikanth's DCS Validations dashboard. ${shown.length.toLocaleString("en-US")} rows. Patient, EOB Id and Is Valid are the last three columns so the filters above have something to filter.`}
           </Typography>
           <QsTable label="Client HEDIS DCS Artefacts" exportFile="dcs-artefacts" cols={cols} rows={shown} rowKey={(r) => String(r.artefactId)} maxHeight={560} defaultSort={{ key: "createdAt", dir: "desc" }} />
         </QsTile>

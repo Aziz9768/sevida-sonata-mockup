@@ -61,6 +61,7 @@ import {
   summaryOf,
   useGaps,
 } from "../careGaps";
+import { pastGapCounts } from "../pastGaps17";
 import {
   MY,
   NEWEST_FILE,
@@ -1241,8 +1242,10 @@ export function MemberHeader({
     return (
       <MemberHeaderV4
         m={m}
-        openGaps={sum.open}
-        closedGaps={version.id >= 16 ? sum.closed : undefined}
+        // Version 18: "open" is this measurement year only, the same number as Analytics and the Care Gaps list. Earlier years are a link under it.
+        openGaps={sum.open + (version.id === 17 && year === MY ? pastGapCounts(m).open : 0)}
+        earlierOpen={version.id >= 18 && year === MY ? pastGapCounts(m).open : 0}
+        closedGaps={version.id >= 16 ? sum.closed + (version.id === 17 && year === MY ? pastGapCounts(m).closed : 0) : undefined}
         updated={newestReceived()}
         nameTo={nameTo}
         measuresMet={sum.scored > 0 ? `${sum.met} of ${sum.scored}` : undefined}
@@ -1582,7 +1585,7 @@ export function MemberDetailPage() {
       key: "gaps",
       label: "Care Gaps",
       // Version 16 (LPP-16155): the tab lists open and closed gaps, so its number is the number of rows in it (the "(n)" in its title).
-      count: version.id >= 16 && year === MY ? gapsOf(m).filter((g) => g.status === "Open" || g.status === "Closed").length : sum.open,
+      count: version.id >= 16 && year === MY ? gapsOf(m).filter((g) => g.status === "Open" || g.status === "Closed").length + (version.id >= 17 ? pastGapCounts(m).open + pastGapCounts(m).closed : 0) : sum.open,
       content: <CareGapsTabV3 m={m} />,
     },
     ...(v4 && !v11t

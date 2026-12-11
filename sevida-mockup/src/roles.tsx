@@ -15,7 +15,12 @@ import { useVersion } from "./version";
 import type { Member } from "./data";
 
 export type RoleId =
-  "administrator" | "quality" | "care-manager" | "clinician" | "executive";
+  | "administrator"
+  | "quality"
+  | "care-manager"
+  | "clinician"
+  | "executive"
+  | "it-staff";
 /** The keys of the sidebar items (see App.tsx). */
 export type NavKey =
   | "quicksight"
@@ -40,6 +45,10 @@ export interface RoleDef {
   hiddenTabs: string[];
   /** Sees the Admin sheet: rows the loading step rejected, with member IDs. */
   dataQuality: boolean;
+  /** Version 17 (Madigan POC, Member List story): may print the member list. IT staff may not. Default yes. */
+  canPrint?: boolean;
+  /** Only shown in the role picker from this version on. */
+  fromVersion?: number;
 }
 
 const ALL_MENUS: NavKey[] = [
@@ -99,6 +108,18 @@ export const roles: RoleDef[] = [
     scope: "none",
     hiddenTabs: [],
     dataQuality: false,
+  },
+  {
+    id: "it-staff",
+    label: "IT staff",
+    purpose:
+      "Supports the system. Sees what the Administrator sees, but cannot print the member list.",
+    menus: [...ALL_MENUS, "access-log"],
+    scope: "all",
+    hiddenTabs: [],
+    dataQuality: true,
+    canPrint: false,
+    fromVersion: 17,
   },
 ];
 export const roleById = (id: RoleId) => roles.find((r) => r.id === id)!;
@@ -189,7 +210,8 @@ export function RoleProvider({
     }
   }, []);
   const value = useMemo<RoleValue>(() => {
-    const role = roleById(id);
+    // IT staff (Version 17) does not exist in older versions: a saved choice falls back to Administrator there.
+    const role = roleById(id === "it-staff" && versionId < 17 ? "administrator" : id);
     // Version 12 has 1,536 more made-up members (1,840 in all, like the Balsamiq board).
     const pool = versionId >= 12 ? [...members, ...v12Members()] : members;
     const visible =

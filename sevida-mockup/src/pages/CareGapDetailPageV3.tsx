@@ -1,12 +1,15 @@
 import { getVersion, useVersion } from "../version";
 import { displayName, pcmPerson } from "../v16Data";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { SampleGapPanel } from "../components/SampleGapPanel";
+import type { SampleAction } from "../components/SampleGapPanel";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Box, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 import {
   Button,
   Card,
   DataTable,
+  DetailGrid,
   EmptyState,
   PageContainer,
   StatusChip,
@@ -270,8 +273,23 @@ function OverviewV12({ g }: { g: GapView }) {
   const left = code === "GSD" ? V11_LEFT_GSD : V3_LEFT[code];
   const who = code === "GSD" ? V11_WHO_GSD : V3_WHO[code];
   // Version 16 (LPP-16227): a Gap Summary table (Status, Priority, Gap Identified Date, Due Date, Days Remaining) opens the Overview.
+  // Version 18: the one-row table becomes five labelled fields (a table with one row has nothing to compare), and open gaps get the three proposed actions.
+  const v18 = getVersion() >= 18;
+  const [panel, setPanel] = useState<SampleAction | null>(null);
   const summary =
-    getVersion() >= 16 ? (
+    v18 ? (
+      <Card title="Gap Summary">
+        <DetailGrid
+          columns={4}
+          items={[
+            { label: "Status", value: excluded ? <StatusChip tone={gapStatusTone.Excluded} label="Excluded" /> : <GapStatusChip closed={closed} /> },
+            { label: "Priority", value: gapPriority(g) ?? "N/A" },
+            { label: "Gap Identified Date", value: fmtDate(g.identified) },
+            { label: "Due Date", value: g.status === "Open" ? `${fmtDate(dueFor(g))} (${daysLeft(g)} days left)` : "N/A" },
+          ]}
+        />
+      </Card>
+    ) : getVersion() >= 16 ? (
       <Card title="Gap Summary">
         <Table size="small" aria-label="Gap Summary" sx={{ "& .MuiTableCell-root": { fontFamily: "inherit" } }}>
           <TableHead>
@@ -301,6 +319,27 @@ function OverviewV12({ g }: { g: GapView }) {
     return (
       <Stack spacing={2}>
         {summary}
+        {v18 && !closed && !excluded && (
+          <Card title="Actions">
+            <Stack spacing={1.5}>
+              {(
+                [
+                  ["call", "Log a Call"],
+                  ["assign", "Assign to Someone"],
+                  ["proof", "Add Proof"],
+                ] as [SampleAction, string][]
+              ).map(([k, a]) => (
+                <Stack key={k} direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Button variant="secondary" onClick={() => setPanel(k)}>
+                    {a}
+                  </Button>
+                  <StatusChip tone="warning" label="Proposed - needs requirement" />
+                </Stack>
+              ))}
+            </Stack>
+            <SampleGapPanel action={panel} onClose={() => setPanel(null)} memberName={displayName(g.m)} />
+          </Card>
+        )}
         <Card title="Other Open Gaps">
           {chips.length ? (
             <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", rowGap: 1 }}>
@@ -1024,7 +1063,8 @@ export function CareGapDetailPageV3() {
           // LPP-16153: "Care Gap Name: Member Name" and the Open / Closed label (same green and red everywhere).
           <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", flexWrap: "wrap" }}>
             <Typography variant="h4" component="h1" sx={{ overflowWrap: "anywhere" }}>
-              {label}: {displayName(m)}
+              {/* Version 18: the member's name is in the breadcrumb and the member header, so the title is the gap only. */}
+              {version.id >= 18 ? label : `${label}: ${displayName(m)}`}
             </Typography>
             {excluded ? <StatusChip tone={gapStatusTone.Excluded} label="Excluded" /> : <GapStatusChip closed={closed} />}
           </Stack>

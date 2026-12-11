@@ -212,6 +212,8 @@ export function describeFilter<T>(
     }
     case "numberRange": {
       const { from, to } = value as DateRangeValue;
+      if (f.labels)
+        return `${name}: ${[from ? `${f.labels.from.toLowerCase()} ${from}` : "", to ? `${f.labels.to.toLowerCase()} ${to}` : ""].filter(Boolean).join(", ")}`;
       return from && to
         ? `${name}: ${from} to ${to}`
         : from

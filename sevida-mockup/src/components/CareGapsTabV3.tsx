@@ -3,7 +3,7 @@ import { displayName, pcmPerson } from "../v16Data";
 import { useNavigate } from "react-router-dom";
 import { DataTable, EmptyState, StatusChip } from "sevida-ui";
 import type { Column } from "sevida-ui";
-import { Typography } from "@mui/material";
+import { Stack, Typography } from "@mui/material";
 import PersonOutlineOutlinedIcon from "@mui/icons-material/PersonOutlineOutlined";
 import {
   fmtDay,
@@ -45,6 +45,8 @@ interface Row {
   roleReason?: string;
   /** Version 16: GSD's below-8 and above-9 rates. */
   rate?: "<8" | ">9";
+  /** Version 18: a gap of an earlier measurement year. It is listed apart ("Earlier years"); one that was not met shows "Not met", not "Open". */
+  earlier?: boolean;
 }
 
 const opt = (xs: string[]) => xs.map((v) => ({ value: v, label: v }));
@@ -90,7 +92,7 @@ export function CareGapsTabV3({ m }: { m: Member }) {
       const res = rawResultsFor(m, y);
       const cur = rawResultsFor(m, MY);
       return measures
-        .filter((x) => res[x.code].state === "Gap")
+        .filter((x) => res[x.code].state === "Gap" || (getVersion() >= 17 && res[x.code].state === "Met"))
         .flatMap((x): Row[] => {
           const base = {
             id: `${m.id}-${x.code}-${y}`,
@@ -104,6 +106,21 @@ export function CareGapsTabV3({ m }: { m: Member }) {
             explanation: res[x.code].reason,
           };
           const same = now.find((r) => r.code === x.code);
+          // Version 17 (Madigan POC): "# Open Gaps" on the Members list counts the gaps of earlier years too, so the tab lists each of them with its year.
+          // An earlier-year gap that was not met stays Open, one that was met stays Closed, whatever the same measure does this year.
+          if (getVersion() >= 17) {
+            return [
+              res[x.code].state === "Gap"
+                ? { ...base, status: "Open" as GapStatus, closed: null, closure: null, earlier: getVersion() >= 18 }
+                : {
+                    ...base,
+                    earlier: getVersion() >= 18,
+                    status: "Closed" as GapStatus,
+                    closed: new Date(y, 11, 1 + (hashOf(`${m.id}${x.code}${y}c`) % 28)),
+                    closure: { title: "Measure met when the year ended", detail: res[x.code].reason },
+                  },
+            ];
+          }
           if (same?.status === "Open") return [];
           if (same)
             return [
@@ -144,7 +161,8 @@ export function CareGapsTabV3({ m }: { m: Member }) {
       roleReason: gapRole(g).reason,
     }));
     // Version 16 (LPP-16155): the tab lists the member's Open and Closed gaps of the current measurement year only.
-    if (getVersion() >= 16) return now.filter((r) => r.status === "Open" || r.status === "Closed");
+    // Version 17 (Madigan POC): the gaps of earlier measurement years are listed too, each with its year, so the count on the Members list matches this tab.
+    if (getVersion() >= 16) return [...now.filter((r) => r.status === "Open" || r.status === "Closed"), ...(getVersion() >= 17 ? past : [])];
     return [...now, ...excluded, ...past];
   }, [m, gapsOf, excludedOf]);
 
@@ -156,7 +174,8 @@ export function CareGapsTabV3({ m }: { m: Member }) {
   if (getVersion() >= 12) {
     const dash = "--";
     const dueOf = (r: Row) => (getVersion() >= 16 ? gapDueOf(r.id, r.year) : new Date(r.year, 11, 31));
-    const prio = (r: Row) => gapPriority({ id: r.id, status: r.status, due: dueOf(r) });
+    const prio = (r: Row) => (r.earlier && r.status === "Open" ? null : gapPriority({ id: r.id, status: r.status, due: dueOf(r) }));
+    const notMet = (r: Row) => getVersion() >= 18 && r.earlier === true && r.status === "Open";
     const pcm = (() => {
       const p = pcmPerson(m);
       return p ? `${p.name} - NPI: ${p.npi}` : "Not sent";
@@ -179,6 +198,8 @@ export function CareGapsTabV3({ m }: { m: Member }) {
         defaultPinned: true,
         searchable: true,
         width: 300,
+        // Version 18: the name keeps room, so it takes two lines at most and the rows stay short.
+        ...(getVersion() >= 18 ? { minWidth: 230 } : {}),
         filter: { type: "multiselect", options: cgGapOptions },
         filterAccessor: (r) => r.code,
         render: (r) => <TableLink to={to(r)}>{nameOf(r)}</TableLink>,
@@ -186,7 +207,7 @@ export function CareGapsTabV3({ m }: { m: Member }) {
       {
         key: "status",
         header: "Gap Status",
-        accessor: (r) => r.status,
+        accessor: (r) => (notMet(r) ? "Not met" : r.status),
         searchable: false,
         sortable: true,
         nowrap: true,
@@ -194,6 +215,8 @@ export function CareGapsTabV3({ m }: { m: Member }) {
         render: (r) =>
           r.status === "Excluded" ? (
             <StatusChip tone={gapStatusTone.Excluded} label="Excluded" />
+          ) : notMet(r) ? (
+            <StatusChip tone="neutral" label="Not met" tip="This gap is from an earlier measurement year. The measure was not met when that year ended." />
           ) : (
             <GapStatusChip closed={r.status === "Closed"} />
           ),
@@ -246,11 +269,13 @@ export function CareGapsTabV3({ m }: { m: Member }) {
         accessor: (r) => (getVersion() >= 16 ? evidenceText(r) : r.year === MY ? "Evidence" : ""),
         searchable: false,
         nowrap: getVersion() >= 16 ? undefined : true,
-        width: getVersion() >= 16 ? 280 : undefined,
+        width: getVersion() >= 18 ? 360 : getVersion() >= 16 ? 280 : undefined,
+        // Version 18: the Evidence text wraps, so the column keeps room and the rows stay short.
+        ...(getVersion() >= 18 ? { minWidth: 340 } : {}),
         render: (r) =>
           getVersion() >= 16 ? (
             <>
-              <LlmText text={evidenceText(r)} />
+              <LlmText wrap={getVersion() >= 18} text={evidenceText(r)} />
               {r.year === MY && <TableLink to={`${to(r)}?tab=evidence`}>Evidence tab</TableLink>}
             </>
           ) : r.year === MY ? (
@@ -342,9 +367,9 @@ export function CareGapsTabV3({ m }: { m: Member }) {
         .filter((c) => !NOT_IN_TICKET.includes(c.key))
         .map((c) => {
           const withHelp = HELP16[c.key] ? { ...c, help: HELP16[c.key] } : c;
-          if (c.key === "status") return { ...withHelp, filter: { type: "multiselect" as const, options: opt(gapStatuses) } };
-          if (c.key === "action") return { ...withHelp, render: (r: Row) => (r.status === "Open" ? <LlmText inlineMore text={RECOMMENDED_SENTENCE(r.code, r.year)} /> : dash) };
-          if (c.key === "evidence") return { ...withHelp, render: (r: Row) => <LlmText inlineMore moreTo={`${to(r)}?tab=evidence`} text={evidenceText(r)} /> };
+          if (c.key === "status") return { ...withHelp, filter: { type: "multiselect" as const, options: opt(getVersion() >= 18 ? [...gapStatuses, "Not met"] : gapStatuses) } };
+          if (c.key === "action") return { ...withHelp, render: (r: Row) => (r.status === "Open" && !notMet(r) ? <LlmText inlineMore text={RECOMMENDED_SENTENCE(r.code, r.year)} /> : dash) };
+          if (c.key === "evidence") return { ...withHelp, render: (r: Row) => <LlmText wrap={getVersion() >= 18} inlineMore moreTo={`${to(r)}?tab=evidence`} text={evidenceText(r)} /> };
           return withHelp;
         }),
       { key: "createdOn", header: "Created On", help: "Date the gap record was created.", accessor: (r) => r.identified, render: (r) => fmtDate(r.identified), sortable: true, ...hiddenOnly },
@@ -353,10 +378,52 @@ export function CareGapsTabV3({ m }: { m: Member }) {
       { key: "lastUpdated", header: "Last Updated", help: "Date the gap record last changed.", accessor: (r) => r.closed ?? runDate, render: (r) => fmtDate(r.closed ?? runDate), sortable: true, ...hiddenOnly },
       { key: "related", header: "Related Records", help: "The records on the Evidence tab of this gap.", accessor: () => "Evidence", render: (r) => <TableLink to={`${to(r)}?tab=evidence`}>Evidence</TableLink>, ...hiddenOnly },
     ];
+    // Version 18: this year's gaps in one table and the earlier years under their own title, with "Not met" instead of "Open".
+    if (getVersion() >= 18) {
+      const nowRows = sorted.filter((r) => !r.earlier);
+      const earlierRows = sorted.filter((r) => r.earlier);
+      return (
+        <Stack spacing={2}>
+          <DataTable
+            ariaLabel="Care gaps"
+            title={`Member's Open and Closed Care Gaps, Measurement Year ${MY}`}
+            titleAsWritten
+            columns={cols16}
+            rows={nowRows}
+            getRowId={(r) => r.id}
+            paginated={false}
+            defaultSort={{ key: "priority", direction: "asc" }}
+            toolbar={{ search: false }}
+            titleIcon={<PersonOutlineOutlinedIcon />}
+            noResultsTitle="No care gaps"
+            storageKey="demo-member-care-gaps-v18-a"
+            columnsPanel={{ tableOrder: true, search: false }}
+            onRowClick={(r) => navigate(to(r))}
+            emptyState={<EmptyState title="No care gaps" description={`${displayName(m)} has no care gaps, open or closed, in ${MY}.`} />}
+          />
+          {earlierRows.length > 0 && (
+            <DataTable
+              ariaLabel="Care gaps of earlier years"
+              title="Earlier years"
+              titleAsWritten
+              columns={cols16}
+              rows={earlierRows}
+              getRowId={(r) => r.id}
+              paginated={false}
+              defaultSort={{ key: "found", direction: "desc" }}
+              toolbar={{ search: false }}
+              noResultsTitle="No care gaps"
+              storageKey="demo-member-care-gaps-v18-earlier-a"
+              columnsPanel={{ tableOrder: true, search: false }}
+            />
+          )}
+        </Stack>
+      );
+    }
     return (
       <DataTable
         ariaLabel="Care gaps"
-        title={v16 ? `Member's Open and Closed Care Gaps in the current Measurement Year, ${MY}` : "List of Care Gaps"}
+        title={getVersion() >= 17 ? `Member's Open and Closed Care Gaps, Measurement Years ${YEARS.join(" and ")}` : v16 ? `Member's Open and Closed Care Gaps in the current Measurement Year, ${MY}` : "List of Care Gaps"}
         // Version 16 (LPP-16155): the title keeps the ticket's wording, with a lowercase "current".
         titleAsWritten={v16}
         columns={v16 ? cols16 : cols}
@@ -488,7 +555,7 @@ export function CareGapsTabV3({ m }: { m: Member }) {
         accessor: (r) => evidenceOf(r),
         searchable: false,
         width: 300,
-        render: (r) => <LlmText text={evidenceOf(r)} />,
+        render: (r) => <LlmText wrap={getVersion() >= 18} text={evidenceOf(r)} />,
       },
     ];
     // Gap Name A to Z; gaps with the same name: newest identification date first (the table sort is stable).

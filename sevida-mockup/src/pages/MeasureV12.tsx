@@ -1,5 +1,8 @@
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { gapsLink, membersLink, scopeOf } from "../analyticsLinks";
+import type { Scope } from "../analyticsLinks";
 import { Box, Typography } from "@mui/material";
 import { AutocompleteField, Button, SelectField, TextField } from "sevida-ui";
 import { QsSheet, QsText, QsTile } from "../quicksight/kit";
@@ -14,7 +17,7 @@ import { V3_DEFINITION, V3_EXCLUSIONS, V3_MET, ageRangesBetween, gapShort, milit
 import { ordDate } from "./QuickSightDashboardPage";
 import { useRun } from "../runs";
 import { getVersion } from "../version";
-import { FailedRunNotice, Fact, KpiTile, PcmFilter, RunPickerFact, boxSx, changeOf, controlsBox, facts, n0, pcmText, pct2, runStamp, share, useNextUpdate, whiteAll } from "./dashboardV12Bits";
+import { FailedRunNotice, Fact, KpiTile, PcmFilter, RunPickerFact, boxSx, boxSxCompact, changeOf, controlsBox, facts, factsCompact, n0, pcmText, pct2, runStamp, share, useNextUpdate, whiteAll } from "./dashboardV12Bits";
 import type { Group } from "./dashboardV12Bits";
 
 /**
@@ -112,7 +115,8 @@ const sourceFiles = (code: MeasureCode) =>
 
 export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12State; setS: (s: MeasureV12State) => void }) {
   const short = gapShort(code);
-  const { run: selectedRun } = useRun();
+  const { run: selectedRun, isLatest } = useRun();
+  const navigate = useNavigate();
   const run = runInfo();
   const options = useMemo(() => facetOptions(), []);
   const f = s.f;
@@ -123,6 +127,22 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
   const v15 = getVersion() >= 15;
   // Version 16 (review against the board): run picker in the header, the board's wording for the Top n titles, the specification line in About This Measure.
   const v16 = getVersion() >= 16;
+  // Version 18 (Research Version): smaller header boxes and shorter card text, the rate is the first number, the Open and Closed counts open the
+  // Care Gaps list already filtered, small groups are marked, no Gaps By chart for sex on BCS and CCS (only women are in those measures), Gender.
+  const v18 = getVersion() >= 18;
+  // Version 18: a number or a bar opens the list of those gaps (Care Gaps) or those members (Members), with every filter on this page carried over.
+  // Only the latest run can be opened: the lists show today's gaps, so a number from an older run stays plain text.
+  const linkOk = v18 && isLatest;
+  const goTo = (part: "closed" | "open", extra: Partial<Scope> = {}) => {
+    const base = scopeOf(f) ?? {};
+    const scope = { ...base, ...extra };
+    const sc = Object.keys(scope).length ? scope : null;
+    return part === "open" ? gapsLink({ measure: code, status: "Open", scope: sc }) : membersLink({ measure: code, status: "Closed", scope: sc });
+  };
+  const ageExtra = (lo: number, hi: number): Partial<Scope> => ({
+    ageFrom: String(Math.max(lo, f.ageFrom === "" ? lo : Number(f.ageFrom))),
+    ageTo: String(Math.min(hi, f.ageTo === "" ? hi : Number(f.ageTo))),
+  });
   const nextUpdate = useNextUpdate(run.next);
   const [tf, setTf] = useState<Timeframe>("annual");
   // Top n and Minimum Number of Members are typed. A wrong entry keeps the last good value in use and shows a message under the box.
@@ -196,6 +216,10 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
         dir={ch.dir}
         tone={ch.tone}
         footer={`${footTitle} on the last Run Date of the prior completed calendar month.`}
+        to={linkOk && kind === "count" && (key === "closed" || key === "open") ? goTo(key === "open" ? "open" : "closed") : undefined}
+        toLabel={key === "closed" ? "Show these members in Members" : undefined}
+        valueTip={v18 && !isLatest && kind === "count" && (key === "closed" || key === "open") ? "This is an older run. The lists show today's gaps, so this number cannot be opened. Go back to the latest run." : undefined}
+        emphasis={v18 && key === "rate"}
       />
     );
   };
@@ -240,7 +264,8 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
     return by;
   }, [base, code, v13]);
   const take = <T,>(xs: T[]) => (viewAll ? xs : xs.slice(0, topN));
-  const row = (r: { name: string; open: number; closed: number }) => ({ label: pcmText(r.name), open: r.open, closed: r.closed });
+  const row = (r: { name: string; open: number; closed: number }) => ({ label: pcmText(r.name), open: r.open, closed: r.closed, id: r.name });
+  const pickPcm = linkOk ? (_l: string, part: "closed" | "open", id: string) => navigate(goTo(part, { provider: [id] })) : undefined;
   const rankedOpen = take([...assigned].sort((a, b) => b.open - a.open || b.closed - a.closed || a.name.localeCompare(b.name))).map(row);
   const topOpen = unassigned ? [...rankedOpen, row(unassigned)] : rankedOpen;
   const enough = assigned.filter((r) => (counted.get(r.name) ?? 0) >= minMembers);
@@ -282,18 +307,18 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
   return (
     <>
       <Box sx={{ display: "grid", gap: `${qs.gap}px`, p: `${qs.gap}px`, pb: 0, gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1fr) minmax(0, 1fr)" } }}>
-        <Box sx={boxSx}>
+        <Box sx={v18 ? boxSxCompact : boxSx}>
           <QsText>
-            <Box sx={facts}>
+            <Box sx={v18 ? factsCompact : facts}>
               <Fact label={v16 ? "HEDIS Measure Year" : "MEASUREMENT YEAR"} value={String(YEAR)} />
               <Fact label="Measurement Start" value={ordDate(new Date(YEAR, 0, 1))} />
               <Fact label="Measurement End" value={ordDate(new Date(YEAR, 11, 31))} />
             </Box>
           </QsText>
         </Box>
-        <Box sx={boxSx}>
+        <Box sx={v18 ? boxSxCompact : boxSx}>
           <QsText>
-            <Box sx={facts}>
+            <Box sx={v18 ? factsCompact : facts}>
               {v16 ? <RunPickerFact /> : <Fact label="Data as Of (Run Date)" value={runStamp(selectedRun.at)} />}
               <Fact label="Dashboard Next Update" value={runStamp(v16 ? nextUpdate : run.next)} />
             </Box>
@@ -370,7 +395,7 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
           </Box>
         </Box>
         <Box sx={whiteAll}>
-          <SelectField label="Sex" value={f.sex} onChange={(v) => set("sex", v)} options={[{ value: "", label: ALL }, ...optionsOf(v16 && (code === "BCS-E" || code === "CCS-E") ? options.sex.filter((x) => x === "Female") : options.sex)]} />
+          <SelectField label={v18 ? "Gender" : "Sex"} value={f.sex} onChange={(v) => set("sex", v)} options={[{ value: "", label: ALL }, ...optionsOf(v16 && (code === "BCS-E" || code === "CCS-E") ? options.sex.filter((x) => x === "Female") : options.sex)]} />
         </Box>
         {multi("race", "Race", optionsOf(options.race))}
         {multi("ethnicity", "Ethnicity", optionsOf(options.ethnicity))}
@@ -387,6 +412,7 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
         </Typography>
       )}
       <QsSheet>
+        {v18 && card("met", `${short} Measure Rate`, v13 ? "Percentage of Eligible Population members whose gap is closed. Numerator: Closed Gaps Count. Denominator: Eligible Population." : "Numerator: Closed Gaps Count\nDenominator: Eligible Population", "rate", "rate", true, v16 ? `${short} Measure Rate` : "Closed Gaps Rate")}
         {card("population", "Initial Population", v15 ? INITIAL_V15[code] : v13 ? "Active members who meet the measure age, sex, and enrollment criteria as of the most recent Run Date." : "All active members meeting the measurement criteria to identify gaps in care.", "initial", "count", true)}
         {card(
           "excluded",
@@ -413,7 +439,7 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
             </Box>
           </Box>
         ))}
-        {card("met", `${short} Measure Rate`, v13 ? "Percentage of Eligible Population members whose gap is closed. Numerator: Closed Gaps Count. Denominator: Eligible Population." : "Numerator: Closed Gaps Count\nDenominator: Eligible Population", "rate", "rate", true, v16 ? `${short} Measure Rate` : "Closed Gaps Rate")}
+        {!v18 && card("met", `${short} Measure Rate`, v13 ? "Percentage of Eligible Population members whose gap is closed. Numerator: Closed Gaps Count. Denominator: Eligible Population." : "Numerator: Closed Gaps Count\nDenominator: Eligible Population", "rate", "rate", true, v16 ? `${short} Measure Rate` : "Closed Gaps Rate")}
         {card("notMet", "Open Gaps Count", v13 ? `Eligible Population members whose ${short} gap is open as of the most recent Run Date.` : "All Eligible Population members who have an open gap as of the most recent Run Date.", "open", "count", false, undefined, gsdWhy && (
           <Box sx={{ mt: 0.5, display: "grid", gap: 0.25, fontSize: qs.type.small.size, color: qs.color.secondaryForeground }}>
             <Box>
@@ -440,6 +466,13 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
               label={`${short} closed and open gaps by year`}
               xTitle="Year"
               rows={annual.map((r) => ({ label: r.label, closed: r.met, open: r.gap }))}
+              {...(linkOk
+                ? {
+                    // Only this year has a list: an earlier year's numbers were true on its last Run Date and the lists show today's gaps.
+                    onSelect: (_l: string, part: "closed" | "open") => navigate(goTo(part)),
+                    canSelect: (r: { label: string }) => r.label.includes(String(YEAR)),
+                  }
+                : {})}
             />
           ) : (
             lines && (
@@ -529,7 +562,7 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
         </QsTile>
         <QsTile cols={18} title={v16 ? `${nLabel} Primary Care Managers With Most Open Gaps` : `${nLabel} Primary Care Managers With Members Having Most Open Gaps`}>
           <Box sx={{ maxHeight: 520, overflow: "auto" }}>
-            <QsRateBars label={`${nLabel} primary care managers with the most open gaps`} first="open" rows={topOpen} dividerAt={unassigned ? [rankedOpen.length] : undefined} padRows={rowsMax - topOpen.length} />
+            <QsRateBars label={`${nLabel} primary care managers with the most open gaps`} first="open" rows={topOpen} dividerAt={unassigned ? [rankedOpen.length] : undefined} padRows={rowsMax - topOpen.length} onSelect={pickPcm} />
           </Box>
           <Typography sx={{ fontSize: qs.type.small.size, color: qs.color.mutedText, mt: 1 }}>
             {v13
@@ -545,6 +578,7 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
               rows={topClosed}
               dividerAt={belowRow.length ? [rankedClosed.length] : undefined}
               padRows={rowsMax - topClosed.length}
+              onSelect={pickPcm}
               empty={v13 ? `No manager has ${n0(minMembers)} or more eligible members for these controls` : `No manager has ${minMembers} or more members for these controls`}
             />
           </Box>
@@ -560,12 +594,39 @@ export function MeasureV12({ code, s, setS }: { code: MeasureCode; s: MeasureV12
             ["ageBand", "Gaps By Age", "Age"],
             ["race", "Gaps By Race", "Race"],
             ["ethnicity", "Gaps By Ethnicity", "Ethnicity"],
-            ["sex", "Gaps By Sex", "Sex"],
+            [v18 ? "gender" : "sex", v18 ? "Gaps By Gender" : "Gaps By Sex", v18 ? "Gender" : "Sex"],
             ["military", "Gaps By Military Status", "Military Status"],
-          ] as [Dimension, string, string][]
-        ).map(([dim, title, x]) => (
+          ] as [string, string, string][]
+        )
+          // Version 18: BCS and CCS count women only, so a chart by sex has one column.
+          .filter(([dim]) => !(v18 && dim === "gender" && (code === "BCS-E" || code === "CCS-E")))
+          .map(([dim, title, x]) => (
           <QsTile key={dim} cols={18} title={title}>
-            <QsRateColumns label={title} xTitle={x} rows={gapRows(dim)} />
+            <QsRateColumns
+              label={title}
+              xTitle={x}
+              rows={gapRows((dim === "gender" ? "sex" : dim) as Dimension)}
+              smallBelow={v18 ? 10 : undefined}
+              {...(linkOk
+                ? {
+                    onSelect: (l: string, part: "closed" | "open") => {
+                      const extra: Partial<Scope> =
+                        dim === "ageBand" ? ageExtra(...((): [number, number] => { const b = bandsFor(code, YEAR).find((z) => z.label === l); return b ? [b.lo, b.hi] : [0, 120]; })())
+                        : dim === "race" ? { race: [l] }
+                        : dim === "ethnicity" ? { ethnicity: [l] }
+                        : dim === "military" ? { military: l }
+                        : { sex: l };
+                      navigate(goTo(part, extra));
+                    },
+                    canSelect: (r: { label: string; closed: number; open: number }) =>
+                      dim === "ageBand" ? bandsFor(code, YEAR).some((z) => z.label === r.label)
+                      : dim === "race" ? options.race.includes(r.label)
+                      : dim === "ethnicity" ? options.ethnicity.includes(r.label)
+                      : dim === "military" ? militaryOptions().includes(r.label)
+                      : options.sex.includes(r.label),
+                  }
+                : {})}
+            />
           </QsTile>
         ))}
       </QsSheet>

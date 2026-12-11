@@ -1,3 +1,4 @@
+import { BrandSwap } from "./brandSwap";
 import { Fragment, useEffect, useState } from "react";
 import {
   Navigate,
@@ -663,6 +664,7 @@ export function App() {
   return (
     <AuditProvider>
       <VersionProvider>
+      <BrandSwap />
       <RoleProvider>
         <RunProvider>
           <Routes>

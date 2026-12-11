@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 import { clinicOf, countyOfMember, displayName, pcmPerson, stateNameOf } from "../v16Data";
 import { getVersion, useVersion } from "../version";
-import { useNavigate } from "react-router-dom";
-import { Stack } from "@mui/material";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Box, Stack } from "@mui/material";
 import {
+  Button,
   DataTable,
   PageContainer,
   StatusChip,
+  SwitchField,
   Tabs,
   Term,
   applyFilters,
@@ -16,12 +18,17 @@ import type { Column, FilterState } from "sevida-ui";
 import { RowActions } from "../components/RowActions";
 import { renderCrumbLink } from "../components/RouterLinkAdapter";
 import { TableLink } from "../components/TableLink";
-import { missingEvidenceFor } from "../components/memberColumns";
+import { GAP_NAME_OPTIONS_V17, missingEvidenceFor, useMemberTableColumns } from "../components/memberColumns";
+import { useWho } from "../auditLog";
+import { pastGapCounts } from "../pastGaps17";
+import type { VersionId } from "../version";
 import { LlmText } from "../components/LlmText";
+import { parseScope, scopeMemberIds, scopeText } from "../analyticsLinks";
 import { GapStatusChip } from "../components/GapStatusChip";
 import { evidenceNameOf, fmtDay, gapDueOf, gapPriority, gapStatusTone, gapStatusesV12, parseDay, priorityRank, useGaps } from "../careGaps";
 import type { GapView } from "../careGaps";
 import { CURRENT_YEAR, DEMO_NOW, fmtDate, hashOf, measures, v3Extra } from "../data";
+import type { MeasureCode } from "../data";
 import { encRows } from "../v8Records";
 import type { Member } from "../data";
 import { useRole } from "../roles";
@@ -64,8 +71,12 @@ interface GapRow {
   m: Member;
   g: GapView;
   n: number;
+  /** Version 18, "one row per person": every gap of this member with this status. `g` is the most urgent of them. */
+  group?: GapRow[];
 }
 const opt = (xs: string[]) => xs.map((v) => ({ value: v, label: v }));
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const inDays = (n: number) => new Date(DEMO_NOW.getFullYear(), DEMO_NOW.getMonth(), DEMO_NOW.getDate() + n);
 const sortedSet = (xs: string[]) =>
   [...new Set(xs)].sort((a, b) => a.localeCompare(b));
 /** Gaps are due by the end of the measurement year. The sheet says "X Days (MM/DD/YYYY)" and does not say where the date comes from. */
@@ -98,7 +109,21 @@ export function CareGapsPageV3() {
   // Version 12 (Application Tables): Excluded status + Exclusion Reason, one shared Priority, opens on the open gaps sorted by Priority then Due Date.
   const v12 = versionNo >= 12;
   const { gapsOf, excludedOf } = useGaps();
-  const { visible: visibleBase, canSee } = useRole();
+  const { visible: visibleBase, canSee, role: viewRole } = useRole();
+  // Version 17 (Madigan POC): the Care Gaps list works like the Members list (search while typing, Export with Print, Saved Views, grouped filters).
+  const v17 = versionNo >= 17;
+  // Version 18 (Research Version): the list opens on the open gaps, the Gap Status filter picks what you click, Due Date sits next to the
+  // Member Name, "Due in the next 14 days" is a number and a quick filter, and an option shows one row per person.
+  const v18 = versionNo >= 18;
+  // Version 18: the Analytics numbers open this list already filtered: ?measure=BCS-E&status=Open&people=1.
+  const [params] = useSearchParams();
+  const [onePerson, setOnePerson] = useState(() => versionNo >= 18 && params.get("people") === "1");
+  // Version 18: the Analytics filters that were on when the number was clicked. The list keeps only those members, and says so above the table.
+  const [scopeOn, setScopeOn] = useState(true);
+  const scope = useMemo(() => (versionNo >= 18 ? parseScope(params) : null), [params, versionNo]);
+  const scopeIds = useMemo(() => (scope ? scopeMemberIds(scope, (params.get("measure") as MeasureCode | null) ?? undefined) : null), [scope, params]);
+  const who = useWho();
+  const memberCols = useMemberTableColumns(undefined, false, versionNo as VersionId);
   // Version 16 (SevidaLite count ticket): the Members list also shows the 4 infant demo members, so the Care Gaps list must show their gaps too, or the counts disagree.
   const visible = useMemo(
     () => (versionNo >= 16 ? [...visibleBase, ...v3Extra.filter(canSee)] : visibleBase),
@@ -126,13 +151,16 @@ export function CareGapsPageV3() {
   // Version 12: the table shows Gap Closed Date when the list is filtered to Closed gaps, and Exclusion Reason when filtered to Excluded.
   const [filters, setFilters] = useState<FilterState>(
     // Version 16 (LPP-16144): the list shows every gap of the year, open and closed, so no status is chosen when the page opens.
-    versionNo >= 16 ? {} : v12 ? { gapStatus: ["Open"] } : v8 ? {} : { gapStatus: ["Open"] },
+    v18
+      ? { gapStatus: [params.get("status") ?? "Open"], ...(params.get("measure") ? { measure: [params.get("measure") as string] } : {}) }
+      : versionNo >= 16 ? {} : v12 ? { gapStatus: ["Open"] } : v8 ? {} : { gapStatus: ["Open"] },
   );
-  const statusPick = (filters.gapStatus as string[] | undefined) ?? [];
+  const rawStatus = filters.gapStatus as string[] | string | undefined;
+  const statusPick = Array.isArray(rawStatus) ? rawStatus : rawStatus ? [rawStatus] : [];
   const mode: "all" | "closed" | "excluded" =
     !v12 || statusPick.length !== 1 ? "all" : statusPick[0] === "Closed" ? "closed" : statusPick[0] === "Excluded" ? "excluded" : "all";
 
-  const columns = useMemo<Column<GapRow>[]>(() => {
+  const columnsBase = useMemo<Column<GapRow>[]>(() => {
     const toMember = (r: GapRow) => `/members/${r.m.id}?tab=gaps`;
     const valuesOf = (f: (m: Member) => string) =>
       sortedSet(visible.map(f));
@@ -190,8 +218,12 @@ export function CareGapsPageV3() {
         group: "Care Gaps",
         accessor: (r) => cgLabel(r.g.def.code),
         sortable: true,
+        // Version 18 (one row per person): a row can hold several gaps, so the filter looks at all of them.
+        ...(v18 ? { filterAccessor: (r: GapRow) => (r.group ? r.group.map((x) => x.g.def.code) : r.g.def.code) } : {}),
         render: (r) =>
-          // Version 4: the gap name opens that care gap's own page (before, only the Member Name link and the row menu did).
+          v18 && r.group && r.group.length > 1 ? (
+            <TableLink to={toMember(r)}>{r.group.map((x) => cgLabel(x.g.def.code)).join(", ")}</TableLink>
+          ) : // Version 4: the gap name opens that care gap's own page (before, only the Member Name link and the row menu did).
           versionNo >= 4 ? (
             <TableLink to={`/members/${r.m.id}/gaps/${r.g.def.code}`}>
               {cgLabel(r.g.def.code)}
@@ -256,6 +288,17 @@ export function CareGapsPageV3() {
               : MISSING_SHORT[r.g.def.code],
         render: (r) => {
           if (r.g.status === "Closed" || r.g.status === "Excluded") return v8 ? "N/A" : "–";
+          // Version 18 (one row per person): every gap of the person gets its own line, with the measure first, so no action is hidden.
+          if (v18 && r.group && r.group.length > 1)
+            return (
+              <Stack spacing={0.75}>
+                {r.group.map((x) => (
+                  <Box key={x.g.id}>
+                    <strong>{gapShort(x.g.def.code)}:</strong> {RECOMMENDED_SENTENCE(x.g.def.code, CURRENT_YEAR)}
+                  </Box>
+                ))}
+              </Stack>
+            );
           // LPP-16144: the AI's sentence, two lines at most, then "…see more".
           if (v8)
             return <LlmText text={RECOMMENDED_SENTENCE(r.g.def.code, CURRENT_YEAR)} />;
@@ -264,7 +307,7 @@ export function CareGapsPageV3() {
         },
         sortable: true,
         searchable: false,
-        width: v8 ? 260 : 180,
+        width: v8 ? (v18 && onePerson ? 380 : 260) : 180,
       },
       {
         key: "due",
@@ -442,6 +485,7 @@ export function CareGapsPageV3() {
         filter: {
           type: "multiselect",
           ordered: true,
+          pickOneFromAll: v18,
           options: opt(v12 ? gapStatusesV12 : ["Open", "Closed"]),
         },
       },
@@ -599,21 +643,133 @@ export function CareGapsPageV3() {
       ];
     }
     return cols;
-  }, [visible, actionsName, versionNo, v8, v11, v12, mode]);
+  }, [visible, actionsName, versionNo, v8, v11, v12, mode, onePerson]);
+
+  // Version 17 (Madigan POC): the filters are the Members list's, with the same groups, labels, options and order. The member's own filters are reused;
+  // Gap Name, Gap Status and the two gap dates are about the gap on the row. Measurement Year is not offered: this list is the current year's gaps.
+  const columns = useMemo<Column<GapRow>[]>(() => {
+    if (versionNo < 17) return columnsBase;
+    const mc = new Map(memberCols.map((c) => [c.key, c]));
+    const fromMember = (key: string): Partial<Column<GapRow>> => {
+      const c = mc.get(key);
+      if (!c) return {};
+      const fa = c.filterAccessor;
+      const acc = c.accessor!;
+      return {
+        filter: c.filter as Column<GapRow>["filter"],
+        filterOrder: c.filterOrder,
+        filterGroup: c.filterGroup,
+        filterLabel: c.filterLabel,
+        filterPinned: c.filterPinned,
+        filterAccessor: (r: GapRow, f: FilterState) => (fa ? fa(r.m, f) : acc(r.m)),
+      };
+    };
+    const shared = ["dob", "sex", "military", "race", "ethnicity", "state", "county", "ageRange", "ageMin", "ageMax"];
+    const gapFilters: Record<string, Partial<Column<GapRow>>> = {
+      measure: {
+        filterGroup: "Care Gaps",
+        filterOrder: 2,
+        filterLabel: "Gap Name",
+        filterPinned: false,
+        filter: { type: "multiselect", ordered: true, options: GAP_NAME_OPTIONS_V17 },
+      },
+      gapStatus: {
+        filterGroup: "Care Gaps",
+        filterOrder: 4,
+        filterLabel: "Gap Status",
+        filterPinned: false,
+        filter: v18
+          ? { type: "multiselect", ordered: true, pickOneFromAll: true, options: opt(gapStatusesV12) }
+          : { type: "select", ordered: true, options: opt(["Open", "Closed"]) },
+      },
+      found: { filterGroup: "Care Gaps", filterOrder: 5, filterLabel: "Gap Identified Date", filterPinned: false, filter: { type: "dateRange", labelled: true } },
+      closedDate: { filterGroup: "Care Gaps", filterOrder: 6, filterLabel: "Gap Closed Date", filterPinned: false, filter: { type: "dateRange", labelled: true } },
+      // Priority and Due Date are not in the Members story; they stay, inside the Care Gaps group.
+      due: {
+        filterGroup: "Care Gaps",
+        filterOrder: 7,
+        filterPinned: false,
+        filter: { type: "dateRange", labelled: true, ...(v18 ? { presets: [{ label: "Next 14 days", from: isoDay(DEMO_NOW), to: isoDay(inDays(14)) }] } : {}) },
+      },
+      priority: { filterGroup: "Care Gaps", filterOrder: 8, filterPinned: false },
+      openCount: {
+        ...fromMember("openCount"),
+        filterAccessor: (r: GapRow) => r.n + (versionNo >= 18 ? 0 : pastGapCounts(r.m).open),
+      },
+    };
+    const out = columnsBase.map((c) => {
+      if (shared.includes(c.key)) return { ...c, ...fromMember(c.key), filterOnly: c.filterOnly };
+      if (gapFilters[c.key]) return { ...c, ...gapFilters[c.key] };
+      return c;
+    });
+    const extra = ["diagnosis", "medication", "a1c"].map((key): Column<GapRow> => {
+      const c = mc.get(key)!;
+      return {
+        key,
+        header: c.header,
+        filterOnly: true,
+        searchable: false,
+        accessor: (r: GapRow) => c.accessor!(r.m),
+        ...fromMember(key),
+      } as Column<GapRow>;
+    });
+    // The search reads the name as it is shown ("Jane M Doe").
+    const nameSearch: Column<GapRow> = { key: "nameSearch", header: "Member Name", filterOnly: true, searchable: true, accessor: (r) => displayName(r.m) };
+    const all = [...out, ...extra, nameSearch];
+    if (versionNo >= 18) {
+      // Version 18: Due Date sits right after the Member Name.
+      const di = all.findIndex((c) => c.key === "due");
+      if (di >= 0) {
+        const [due] = all.splice(di, 1);
+        all.splice(all.findIndex((c) => c.key === "name") + 1, 0, due);
+      }
+    }
+    return all;
+  }, [columnsBase, memberCols, versionNo]);
+  // Version 18: "one row per person" gathers a member's gaps with the same status into one row; the most urgent gap speaks for the row.
+  const viewRows = useMemo<GapRow[]>(() => {
+    const scoped = scopeIds && scopeOn ? rows.filter((r) => scopeIds.has(r.m.id)) : rows;
+    if (!v18 || !onePerson) return scoped;
+    const by = new Map<string, GapRow[]>();
+    for (const r of scoped) {
+      const k = `${r.m.id}|${r.g.status}`;
+      by.set(k, [...(by.get(k) ?? []), r]);
+    }
+    return [...by.entries()].map(([k, list]) => {
+      const sorted = [...list].sort(
+        (a, b) => priorityRank(gapPriority(a.g)) - priorityRank(gapPriority(b.g)) || gapDueOf(a.g.id).getTime() - gapDueOf(b.g.id).getTime(),
+      );
+      return { id: k, m: sorted[0].m, g: sorted[0].g, n: sorted[0].n, group: sorted };
+    });
+  }, [rows, v18, onePerson, scopeIds, scopeOn]);
   // Version 16: the table opens by Priority (High first), and gaps with the same priority stay in member-name order.
-  const tableRows = useMemo(() => (versionNo >= 16 ? [...rows].sort((a, b) => a.m.name.localeCompare(b.m.name)) : rows), [rows, versionNo]);
+  // Version 18: Priority first, then Due Date (soonest first), then Member Name.
+  const tableRows = useMemo(
+    () =>
+      v18
+        ? [...viewRows].sort(
+            (a, b) =>
+              priorityRank(gapPriority(a.g)) - priorityRank(gapPriority(b.g)) ||
+              gapDueOf(a.g.id).getTime() - gapDueOf(b.g.id).getTime() ||
+              a.m.name.localeCompare(b.m.name),
+          )
+        : versionNo >= 16
+          ? [...viewRows].sort((a, b) => a.m.name.localeCompare(b.m.name))
+          : viewRows,
+    [viewRows, versionNo, v18],
+  );
 
   // The page opens on the open gaps (the Open Gap column); Gap Status adds the closed ones.
   // Version 8 (LPP-16144): the table shows all the care gaps, open and closed, and the user narrows with Gap Status.
   const [search, setSearch] = useState("");
   const countIn = (xs: GapRow[]) =>
     v8 ? xs.length : xs.filter((r) => r.g.status !== "Closed").length;
-  const [shown, setShown] = useState(countIn(rows));
-  const totalAll = countIn(rows);
+  const [shown, setShown] = useState(countIn(viewRows));
+  const totalAll = countIn(viewRows);
 
   // The tab counts follow the search and every filter except Gap Name itself, so picking one measure still shows the others.
   const counts = useMemo(() => {
-    const rest = applyFilters(applySearch(rows, columns, search), columns, {
+    const rest = applyFilters(applySearch(viewRows, columns, search), columns, {
       ...filters,
       measure: [],
     });
@@ -621,9 +777,23 @@ export function CareGapsPageV3() {
       .sort((a, b) => a.code.localeCompare(b.code))
       .map((d) => ({
         def: d,
-        n: rest.filter((r) => r.g.def.code === d.code).length,
+        n: rest.filter((r) => (r.group ? r.group.some((x) => x.g.def.code === d.code) : r.g.def.code === d.code)).length,
       }));
-  }, [rows, columns, search, filters]);
+  }, [viewRows, columns, search, filters]);
+  // Version 18: open gaps due in the next 14 days (people, in "one row per person"), following the search and every filter except Gap Status and Due Date.
+  const dueSoon = useMemo(() => {
+    if (!v18) return 0;
+    const { due: _due, gapStatus: _status, ...rest } = filters;
+    const end = inDays(14).getTime();
+    const start = inDays(0).getTime();
+    return applyFilters(applySearch(viewRows, columns, search), columns, rest).filter((r) => {
+      if (r.g.status !== "Open") return false;
+      const t = gapDueOf(r.g.id).getTime();
+      return t >= start && t <= end;
+    }).length;
+  }, [v18, viewRows, columns, search, filters]);
+  const dueFilter = filters.due as { from?: string; to?: string } | undefined;
+  const dueSoonOn = !!dueFilter && dueFilter.from === isoDay(inDays(0)) && dueFilter.to === isoDay(inDays(14));
   const picked = (filters.measure as string[] | undefined) ?? [];
   const total = counts.reduce((a, c) => a + c.n, 0);
 
@@ -633,12 +803,26 @@ export function CareGapsPageV3() {
       renderLink={renderCrumbLink}
       titleIcon={v11 ? <AssignmentLateOutlinedIcon /> : undefined}
       title={
-        shown === totalAll
+        v17
+          ? `Care Gaps List (${shown})`
+          : shown === totalAll
           ? `Care Gaps List (${totalAll})`
           : `Care Gaps List (${shown} of ${totalAll})`
       }
     >
       <Stack spacing={2}>
+        {v18 && scope && scopeOn && (
+          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ fontSize: ".875rem" }}>
+            <span>
+              <strong>Filters from Analytics:</strong> {scopeText(scope)}
+            </span>
+            <Button variant="tertiary" onClick={() => setScopeOn(false)}>
+              Clear Analytics filters
+            </Button>
+          </Stack>
+        )}
+        <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap sx={v18 ? { rowGap: 1 } : undefined}>
+        <Box sx={{ flex: "1 1 520px", minWidth: 0 }}>
         <Tabs
           ariaLabel="Care gaps by measure"
           gap={false}
@@ -656,6 +840,27 @@ export function CareGapsPageV3() {
             })),
           ]}
         />
+        </Box>
+        {v18 && (
+          <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Button
+              variant={dueSoonOn ? "primary" : "secondary"}
+              aria-pressed={dueSoonOn}
+              title="Open gaps whose Due Date is in the next 14 days. Click to show them in the list, click again to clear."
+              onClick={() =>
+                setFilters((f) =>
+                  dueSoonOn
+                    ? { ...f, due: {} }
+                    : { ...f, gapStatus: ["Open"], due: { from: isoDay(inDays(0)), to: isoDay(inDays(14)) } },
+                )
+              }
+            >
+              {`Due in the next 14 days: ${dueSoon}`}
+            </Button>
+            <SwitchField label="One row per person" checked={onePerson} onChange={setOnePerson} />
+          </Stack>
+        )}
+        </Stack>
         <DataTable
           ariaLabel="Care gaps"
           columns={columns}
@@ -663,7 +868,7 @@ export function CareGapsPageV3() {
           getRowId={(r) => r.id}
           defaultSort={versionNo >= 16 ? { key: "priority", direction: "asc" } : v12 ? undefined : { key: "found", direction: v8 ? "desc" : "asc" }}
           noResultsTitle={v8 ? "No care gaps found" : undefined}
-          searchOnEnter={v11}
+          searchOnEnter={v11 && !v17}
           applyFirst={v11}
           columnsPanel={v11 ? { tableOrder: true, search: true, groups: ["Identifiers", "Demographics", "Care Team & Engagement", "Care Gaps"], ...(versionNo >= 16 ? { resetLabel: "Reset to System Default", clearFilters: true } : {}) } : undefined}
           searchPlaceholder={versionNo >= 16 ? "Search by Member Name or Member ID" : v11 ? "Search by Member Name or Tricare ID" : "Search by Member Name or Tricare ID…"}
@@ -673,15 +878,29 @@ export function CareGapsPageV3() {
           filters={filters}
           onFiltersChange={setFilters}
           onResultCountChange={setShown}
-          key={v12 ? mode : undefined}
-          storageKey={versionNo >= 16 ? `demo-care-gaps-v3-ver16-a-${mode}` : v12 ? `demo-care-gaps-v3-ver12-a-${mode}` : v11 ? "demo-care-gaps-v3-ver11-a" : v8 ? "demo-care-gaps-v3-ver8-a" : "demo-care-gaps-v3-ver3-a"}
+          key={v17 ? `${mode}-${viewRole.id}${v18 ? `-${onePerson ? "p" : "g"}` : ""}` : v12 ? mode : undefined}
+          filterGroups={v17 ? ["Demographics", "Care Gaps", "Clinical"] : undefined}
+          storageKey={v18 ? `demo-care-gaps-v3-ver18-a-${mode}` : v17 ? `demo-care-gaps-v3-ver17-a-${mode}` : versionNo >= 16 ? `demo-care-gaps-v3-ver16-a-${mode}` : v12 ? `demo-care-gaps-v3-ver12-a-${mode}` : v11 ? "demo-care-gaps-v3-ver11-a" : v8 ? "demo-care-gaps-v3-ver8-a" : "demo-care-gaps-v3-ver3-a"}
           savedViewsKeepPageSize={versionNo >= 16}
-          savedViews={versionNo >= 16 ? "care-gaps-v16" : v12 ? "care-gaps-v12" : v11 ? "care-gaps-v11" : v8 ? "care-gaps-v8" : "care-gaps-v3"}
+          savedViews={v18 ? { key: `care-gaps-v18-${viewRole.id}`, ticketMode: true } : v17 ? { key: `care-gaps-v17-${viewRole.id}`, ticketMode: true } : versionNo >= 16 ? "care-gaps-v16" : v12 ? "care-gaps-v12" : v11 ? "care-gaps-v11" : v8 ? "care-gaps-v8" : "care-gaps-v3"}
           exportFile="care-gaps"
+          // Version 17: Export is a printer icon with .csv, PDF, .xlsx and Print, as on the Members list. IT staff cannot print.
+          {...(v17
+            ? {
+                exportFormats: ["csv", "pdf", "xlsx", ...(viewRole.canPrint === false ? [] : (["print"] as const))],
+                exportMenu: {
+                  icon: "printer" as const,
+                  labels: { csv: "Export as .csv", pdf: "Export as PDF", xlsx: "Export as .xlsx", print: "Print" },
+                  printedBy: who.user,
+                },
+              }
+            : {})}
           stickyHeader
           // Version 11: always room for about five rows, even on a short screen (the page scrolls instead of squeezing the table).
-          maxHeight={v11 ? "max(calc(100vh - 360px), 400px)" : "calc(100vh - 360px)"}
-          onRowClick={(r) => navigate(versionNo >= 16 ? `/members/${r.m.id}/gaps/${r.g.def.code}` : `/members/${r.m.id}?tab=gaps`)}
+          maxHeight={v18 ? "max(calc(100vh - 285px), 420px)" : v11 ? "max(calc(100vh - 360px), 400px)" : "calc(100vh - 360px)"}
+          onRowClick={(r) =>
+            navigate(versionNo >= 16 && !(r.group && r.group.length > 1) ? `/members/${r.m.id}/gaps/${r.g.def.code}` : `/members/${r.m.id}?tab=gaps`)
+          }
           rowActions={(r) => (
             <RowActions
               id={r.m.id}
